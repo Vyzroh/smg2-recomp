@@ -13,6 +13,7 @@
 #include "moderngekko/runtime.hpp"
 #include "netplay_session.hpp"
 #include "smg2_controls.hpp"
+#include "smg2_features.hpp"
 
 #include <rl_achievements.h>
 
@@ -32,6 +33,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -112,7 +114,9 @@ void Usage() {
   std::cerr << "usage: " MODERNGEKKO_RUNNER_NAME
                " [--game <extracted-root>] [--module <path>]\n"
                "       [--user-dir <path>] [--title <text>] [--load-state <path>]\n"
-               "       [--graphics <backend>] [--audio <backend>] [--mute]\n"
+               "       [--graphics <backend>] [--audio <backend>] [--mute] [--volume <0-100>]\n"
+               "       [--autosave <minutes>] [--autosave-seconds <seconds>]\n"
+               "       [--autosave-slots <1-10>] [--resume-autosave] [--no-autosave]\n"
                "       [--controls <auto|gamepad-stick|gamepad-gyro|kbm>]\n"
                "       [--co-star | --single-player] [--auto-controllers]\n"
                "       [--mods <directory>] [--no-mods]\n"
@@ -267,6 +271,12 @@ int RunMain(int argc, char** argv) {
   bool require_module = false;
   std::optional<smg2::controls::Preset> requested_preset;
   std::optional<bool> requested_costar;
+  std::optional<int> requested_volume;
+  std::optional<int> requested_autosave_minutes;
+  std::optional<int> requested_autosave_seconds;
+  std::optional<int> requested_autosave_slots;
+  bool resume_autosave_flag = false;
+  bool no_autosave_flag = false;
   bool netplay_menu = false;
   std::optional<moderngekko::frontend::NetplayRole> netplay_role;
   std::string netplay_address;
@@ -326,6 +336,67 @@ int RunMain(int argc, char** argv) {
       config.window_system = moderngekko::WindowSystem::Wayland;
     else if (arg == "--mute")
       config.audio.mute = true;
+    else if (arg == "--volume") {
+      const std::string vol_value = value("--volume");
+      int vol = -1;
+      const auto parsed = std::from_chars(
+          vol_value.data(), vol_value.data() + vol_value.size(), vol);
+      if (parsed.ec != std::errc{} ||
+          parsed.ptr != vol_value.data() + vol_value.size() ||
+          vol < smg2::features::kMinVolume ||
+          vol > smg2::features::kMaxVolume) {
+        std::cerr << "--volume must be an integer between "
+                  << smg2::features::kMinVolume << " and "
+                  << smg2::features::kMaxVolume << '\n';
+        return 2;
+      }
+      requested_volume = vol;
+    } else if (arg == "--autosave") {
+      const std::string min_value = value("--autosave");
+      int mins = -1;
+      const auto parsed = std::from_chars(
+          min_value.data(), min_value.data() + min_value.size(), mins);
+      if (parsed.ec != std::errc{} ||
+          parsed.ptr != min_value.data() + min_value.size() ||
+          mins < smg2::features::kMinAutosaveIntervalMinutes ||
+          mins > smg2::features::kMaxAutosaveIntervalMinutes) {
+        std::cerr << "--autosave must be an integer between "
+                  << smg2::features::kMinAutosaveIntervalMinutes << " and "
+                  << smg2::features::kMaxAutosaveIntervalMinutes << '\n';
+        return 2;
+      }
+      requested_autosave_minutes = mins;
+    } else if (arg == "--autosave-seconds") {
+      const std::string sec_value = value("--autosave-seconds");
+      int secs = -1;
+      const auto parsed = std::from_chars(
+          sec_value.data(), sec_value.data() + sec_value.size(), secs);
+      if (parsed.ec != std::errc{} ||
+          parsed.ptr != sec_value.data() + sec_value.size() || secs < 0 ||
+          secs > 3600) {
+        std::cerr << "--autosave-seconds must be an integer between 0 and 3600\n";
+        return 2;
+      }
+      requested_autosave_seconds = secs;
+    } else if (arg == "--autosave-slots") {
+      const std::string slots_value = value("--autosave-slots");
+      int slots = -1;
+      const auto parsed = std::from_chars(
+          slots_value.data(), slots_value.data() + slots_value.size(), slots);
+      if (parsed.ec != std::errc{} ||
+          parsed.ptr != slots_value.data() + slots_value.size() ||
+          slots < smg2::features::kMinAutosaveSlots ||
+          slots > smg2::features::kMaxAutosaveSlots) {
+        std::cerr << "--autosave-slots must be an integer between "
+                  << smg2::features::kMinAutosaveSlots << " and "
+                  << smg2::features::kMaxAutosaveSlots << '\n';
+        return 2;
+      }
+      requested_autosave_slots = slots;
+    } else if (arg == "--resume-autosave")
+      resume_autosave_flag = true;
+    else if (arg == "--no-autosave")
+      no_autosave_flag = true;
     else if (arg == "--automation-dir")
       config.automation.directory = value("--automation-dir");
     else if (arg == "--headless")
@@ -386,6 +457,13 @@ int RunMain(int argc, char** argv) {
   std::error_code ec;
   fs::create_directories(config.user_directory / "Cache" / "Shaders", ec);
   EnsureSmg2PerformanceIni(config.user_directory);
+
+  const smg2::features::Smg2Settings smg2_settings =
+      smg2::features::LoadSmg2Settings(config.user_directory);
+  if (!fs::is_regular_file(smg2::features::SettingsPath(config.user_directory),
+                           ec)) {
+    smg2::features::SaveSmg2Settings(config.user_directory, smg2_settings);
+  }
 
   auto frontend_config =
       moderngekko::frontend::LoadConfig(config.user_directory, true);
@@ -498,6 +576,42 @@ int RunMain(int argc, char** argv) {
   EnsureSmg2Wiimotes(config.user_directory, requested_preset, requested_costar,
                      auto_controllers);
 
+  if (!config.load_state_path &&
+      (resume_autosave_flag || smg2_settings.autosave_resume_on_start)) {
+    if (const auto latest =
+            smg2::features::FindLatestAutosave(config.user_directory)) {
+      std::cout << "autosave: resuming " << PathToString(*latest) << '\n'
+                << std::flush;
+      config.load_state_path = *latest;
+    }
+  }
+
+  const fs::path user_directory = config.user_directory;
+  const bool headless = config.headless;
+  const bool initial_muted = config.audio.mute;
+  const int effective_volume =
+      requested_volume.value_or(smg2_settings.audio_volume);
+
+  int effective_autosave_seconds = 0;
+  const bool explicit_autosave_interval =
+      requested_autosave_seconds.has_value() ||
+      requested_autosave_minutes.has_value();
+  if (no_autosave_flag) {
+    effective_autosave_seconds = 0;
+  } else if (requested_autosave_seconds) {
+    effective_autosave_seconds = *requested_autosave_seconds;
+  } else if (requested_autosave_minutes) {
+    effective_autosave_seconds = *requested_autosave_minutes * 60;
+  } else if (smg2_settings.autosave_enabled &&
+             smg2_settings.autosave_interval_minutes > 0) {
+    effective_autosave_seconds = smg2_settings.autosave_interval_minutes * 60;
+  }
+  const int effective_autosave_slots =
+      requested_autosave_slots.value_or(smg2_settings.autosave_slots);
+  const bool effective_native_backup_enabled =
+      !no_autosave_flag && smg2_settings.native_backup_enabled;
+  const int effective_native_backup_slots = smg2_settings.native_backup_slots;
+
   // Initialize Recomp Achievements for Wii (safe no-op outside RecompLauncher).
   rl_ach_set_info("smg2-recomp", "0.1.0");
   const int ach_connected = rl_ach_init("wii", ReadWiiRam, nullptr);
@@ -511,7 +625,54 @@ int RunMain(int argc, char** argv) {
     return 1;
   }
   std::cout << "audio backend: " << created.runtime->GetConfig().audio.backend
-            << '\n';
+            << '\n'
+            << std::flush;
+
+  smg2::features::VolumeController::ApplyAudioVolume(effective_volume,
+                                                     initial_muted);
+  if (initial_muted) {
+    std::cout << "audio volume: muted (restore " << effective_volume << "%)\n"
+              << std::flush;
+  } else {
+    std::cout << "audio volume: " << effective_volume << "%\n" << std::flush;
+  }
+
+  smg2::features::VolumeController volume_controller;
+  if (!headless) {
+    volume_controller.Start(user_directory, effective_volume, initial_muted);
+  }
+
+  const int runtime_savestate_seconds =
+      (headless && !explicit_autosave_interval) ? 0 : effective_autosave_seconds;
+  smg2::features::AutosaveManager autosave_manager;
+  const bool start_autosave_manager = !headless ||
+                                      effective_native_backup_enabled ||
+                                      runtime_savestate_seconds > 0;
+  if (start_autosave_manager) {
+    if (effective_native_backup_enabled) {
+      std::cout << "autosave: native Wii save backup enabled (slots="
+                << effective_native_backup_slots << ")\n"
+                << std::flush;
+    }
+    if (runtime_savestate_seconds > 0) {
+      std::cout << "autosave: savestate every " << runtime_savestate_seconds
+                << "s (slots=" << effective_autosave_slots << ")\n"
+                << std::flush;
+    }
+    autosave_manager.Start(user_directory, runtime_savestate_seconds,
+                           effective_autosave_slots,
+                           [] { rl_ach_casual("savestate"); },
+                           effective_native_backup_enabled,
+                           effective_native_backup_slots);
+  }
+
+  std::once_flag stop_features_once;
+  auto stop_features = [&] {
+    std::call_once(stop_features_once, [&] {
+      autosave_manager.Stop();
+      volume_controller.Stop();
+    });
+  };
 
   std::signal(SIGINT, HandleStopSignal);
   std::signal(SIGTERM, HandleStopSignal);
@@ -519,6 +680,7 @@ int RunMain(int argc, char** argv) {
     while (!stop_token.stop_requested()) {
       if (s_stop_requested) {
         s_stop_requested = 0;
+        stop_features();
         created.runtime->RequestStop();
         return;
       }
@@ -537,6 +699,7 @@ int RunMain(int argc, char** argv) {
   });
 
   const moderngekko::RuntimeRunResult result = created.runtime->Run();
+  stop_features();
   ach_poller.request_stop();
   ach_poller.join();
   signal_watcher.request_stop();

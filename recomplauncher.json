@@ -73,12 +73,40 @@
         "Netplay/port": "2626",
         "Netplay/buffer": "auto"
       }
+    },
+    {
+      "id": "smg2",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{data}/smg2.ini"
+        }
+      ],
+      "ensure": {
+        "Audio/volume": "100",
+        "Autosave/native_backup_enabled": "true",
+        "Autosave/native_backup_slots": "5",
+        "Autosave/enabled": "false",
+        "Autosave/interval_minutes": "0",
+        "Autosave/slots": "3",
+        "Autosave/resume_on_start": "false"
+      },
+      "new": {
+        "Audio/volume": "100",
+        "Autosave/native_backup_enabled": "true",
+        "Autosave/native_backup_slots": "5",
+        "Autosave/enabled": "false",
+        "Autosave/interval_minutes": "0",
+        "Autosave/slots": "3",
+        "Autosave/resume_on_start": "false"
+      }
     }
   ],
   "groups": [
     { "id": "Display" },
     { "id": "Controls" },
     { "id": "Audio" },
+    { "id": "Saves" },
     { "id": "Multiplayer" }
   ],
   "settings": [
@@ -174,6 +202,88 @@
       ]
     },
     {
+      "id": "volume",
+      "group": "Audio",
+      "label": "Master Volume (%)",
+      "help": "Adjust master game audio volume (0-100%). Also adjustable in-game with Ctrl+Up/Down (or Ctrl+= / Ctrl+-) and Ctrl+M to mute.",
+      "in": "smg2",
+      "slider": {
+        "key": "Audio/volume",
+        "min": 0,
+        "max": 100,
+        "step": 5,
+        "format": "%d"
+      },
+      "defaults": {
+        "Audio/volume": "100"
+      }
+    },
+    {
+      "id": "native_save_backups",
+      "group": "Saves",
+      "label": "Native Wii Save Backups",
+      "help": "SMG2's built-in Wii NAND saving runs automatically after Stars and milestones (Hardcore Achievements safe). Automatically keeps rolling backups of GameData.bin in SaveBackups/.",
+      "in": "smg2",
+      "defaults": {
+        "Autosave/native_backup_enabled": "true",
+        "Autosave/native_backup_slots": "5"
+      },
+      "choices": [
+        { "label": "Enabled — 5 Rolling Backups (Default)", "set": { "Autosave/native_backup_enabled": "true", "Autosave/native_backup_slots": "5" } },
+        { "label": "Disabled", "set": { "Autosave/native_backup_enabled": "false" } }
+      ]
+    },
+    {
+      "id": "autosave",
+      "group": "Saves",
+      "label": "Savestate Autosave (Optional Mid-Level Checkpoints)",
+      "help": "Optional Dolphin savestate checkpoints in StateSaves/. Leave Off to use SMG2's built-in game saving. Press F5 to quick-save and F9 to quick-load.",
+      "in": "smg2",
+      "defaults": {
+        "Autosave/enabled": "false",
+        "Autosave/interval_minutes": "0"
+      },
+      "choices": [
+        { "label": "Off — Use Built-in Game Saving (Default)", "set": { "Autosave/enabled": "false", "Autosave/interval_minutes": "0" } },
+        { "label": "Every 2 min", "set": { "Autosave/enabled": "true", "Autosave/interval_minutes": "2" } },
+        { "label": "Every 5 min", "set": { "Autosave/enabled": "true", "Autosave/interval_minutes": "5" } },
+        { "label": "Every 10 min", "set": { "Autosave/enabled": "true", "Autosave/interval_minutes": "10" } },
+        { "label": "Every 15 min", "set": { "Autosave/enabled": "true", "Autosave/interval_minutes": "15" } }
+      ]
+    },
+    {
+      "id": "autosave_slots",
+      "group": "Saves",
+      "advanced": true,
+      "label": "Autosave Rolling Slots",
+      "help": "Number of rolling autosave_N.sav files kept in StateSaves/.",
+      "in": "smg2",
+      "defaults": {
+        "Autosave/slots": "3"
+      },
+      "choices": [
+        { "label": "1", "set": { "Autosave/slots": "1" } },
+        { "label": "3 (Default)", "set": { "Autosave/slots": "3" } },
+        { "label": "5", "set": { "Autosave/slots": "5" } },
+        { "label": "10", "set": { "Autosave/slots": "10" } }
+      ]
+    },
+    {
+      "id": "resume_autosave",
+      "group": "Saves",
+      "advanced": true,
+      "label": "Resume on Start",
+      "help": "Automatically load the newest autosave on launch (triggers Casual mode for RetroAchievements).",
+      "in": "smg2",
+      "defaults": {
+        "Autosave/resume_on_start": "false"
+      },
+      "choices": [
+        { "label": "Off (Title Screen)", "set": { "Autosave/resume_on_start": "false" } },
+        { "label": "On (Resume Latest Autosave — Casual Mode)", "set": { "Autosave/resume_on_start": "true" } }
+      ]
+    },
+    {
       "id": "play_mode",
       "group": "Multiplayer",
       "label": "Multiplayer Mode",
@@ -210,6 +320,7 @@
   },
   "saves": [
     "{data}/Wii",
+    "{data}/SaveBackups",
     "{data}/StateSaves"
   ],
   "folders": {
@@ -224,9 +335,27 @@
     ],
     "cache": [
       { "path": "{data}/Cache" }
+    ],
+    "savebackups": [
+      { "path": "{data}/SaveBackups" }
+    ],
+    "savestates": [
+      { "path": "{data}/StateSaves" }
     ]
   },
   "actions": [
+    {
+      "id": "savebackups",
+      "label": "Open Save Backups Folder",
+      "help": "Automatic rolling backups of SMG2's native Wii NAND save (GameData_1.bin..).",
+      "open": "savebackups"
+    },
+    {
+      "id": "savestates",
+      "label": "Open Save States Folder",
+      "help": "Rolling autosaves (autosave_*.sav) and quick-save (quicksave.sav).",
+      "open": "savestates"
+    },
     {
       "id": "mods",
       "label": "Open Mods Folder",

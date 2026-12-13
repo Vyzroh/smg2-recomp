@@ -81,6 +81,40 @@ SMG2 Recompiled supports flexible control schemes via `--controls <preset>` or t
    - **Arrows:** D-Pad
    - **Enter / Esc (`+`), Tab (`-`):** Menus
 
+## Audio Volume & Autosave
+
+### Volume Adjuster
+- **RecompLauncher:** Use the **Audio → Master Volume (%)** slider (`0–100%`, step `5`, saved to `smg2.ini` under `[Audio] volume`).
+- **CLI:** Pass `--volume <0-100>` to override the saved volume for a single launch (or `--mute` to start muted).
+- **In-Game Hotkeys:**
+  - `Ctrl + Up` / `Ctrl + =` / `Ctrl + Numpad+`: Volume `+5%` (unmutes if muted)
+  - `Ctrl + Down` / `Ctrl + -` / `Ctrl + Numpad-`: Volume `-5%`
+  - `Ctrl + M`: Toggle Mute (remembers last non-zero volume)
+  - In-game adjustments show an OSD toast and persist to `smg2.ini`.
+
+### Autosave & Quick-Save
+- **Built-in Wii NAND Saving + Automatic Backups (Default):**
+  - Super Mario Galaxy 2 automatically saves to Wii NAND (`Wii/title/00010000/53423445/data/GameData.bin`) after collecting Power Stars, Grand Stars, and major milestones (or via Pause → Save & Quit on Starship Mario).
+  - By default (`[Autosave] native_backup_enabled = true`, `native_backup_slots = 5` in `smg2.ini`), the runner watches `GameData.bin` and automatically creates rolling backups (`SaveBackups/GameData_1.bin..GameData_5.bin`) whenever the game saves, showing an OSD toast.
+  - Native Wii NAND saves and backups **preserve Hardcore Recomp Achievements**.
+- **Optional Savestate Autosave & Quick-Save:**
+  - Configured under **Saves** in RecompLauncher (`smg2.ini` `[Autosave]`):
+    - **Native Wii Save Backups:** `Enabled — 5 Rolling Backups (Default)` or `Disabled`
+    - **Savestate Autosave (Optional Mid-Level Checkpoints):** `Off — Use Built-in Game Saving (Default)`, `Every 2 min`, `Every 5 min`, `Every 10 min`, or `Every 15 min`
+    - **Autosave Rolling Slots** *(Advanced)*: `1`, `3 (Default)`, `5`, or `10` rolling `StateSaves/autosave_N.sav` files
+    - **Resume on Start** *(Advanced)*: `Off (Title Screen)` or `On (Resume Latest Autosave — Casual Mode)`
+  - Use **Open Save Backups Folder** or **Open Save States Folder** in RecompLauncher actions to access `SaveBackups/` and `StateSaves/`.
+- **CLI:**
+  - `--autosave <minutes>` (`0` disables periodic savestate autosave; `1–60` enables/overrides interval)
+  - `--autosave-seconds <seconds>` (custom savestate interval in seconds)
+  - `--autosave-slots <1-10>` (overrides rolling savestate slot count)
+  - `--resume-autosave` (loads newest `StateSaves/autosave_*.sav` on startup)
+  - `--no-autosave` (disables both periodic savestate autosave and native save backup watcher for the launch)
+- **In-Game Hotkeys:**
+  - `F5`: Quick-Save to `StateSaves/quicksave.sav`
+  - `F9`: Quick-Load from `StateSaves/quicksave.sav`
+- **Achievements Note:** Built-in Wii NAND saving, automatic `SaveBackups/GameData_*.bin` snapshots, and pressing `F5` do **not** affect Hardcore achievements. Loading any savestate (`--resume-autosave`, `Autosave/resume_on_start=true`, or `F9` quick-load) switches RecompAchievements into **Casual Mode** for that session.
+
 ## Multiplayer & Co-Star Mode
 
 ### Local 2-Player Co-Star Luma
@@ -130,6 +164,7 @@ config/GameSettings/SB4E01.ini   Super Mario Galaxy 2 runtime & GX/EFB settings
 lib/ModernGekko/                 Submodule: ModernGekko runtime + RecompCore + DolRecomp
 lib/RecompAchievements/          Submodule: Recomp Achievements SDK (Wii MEM1 + MEM2)
 tools/smg2_controls.hpp          Wii Remote + Nunchuk & Co-Star Luma control presets
+tools/smg2_features.hpp          Audio volume controller, smg2.ini settings, & rolling autosave
 tools/smg2_prepare.cpp           Headless Wii disc extractor & RecompLauncher setup helper
 tools/smg2_run.cpp               Native runner (presets, Co-Star, Netplay, Achievements)
 tools/smg2_netplay.cpp           2-Player Co-Star Luma Direct-IP UDP Netplay lobby
