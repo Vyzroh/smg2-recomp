@@ -10,7 +10,7 @@ A static recompilation project that builds a native PC port of **Super Mario Gal
 1. `SMG2RecompPrepare` (native C++ using Dolphin's `DiscIO`) decrypts and extracts your local *Super Mario Galaxy 2* Wii disc (`.iso`, `.rvz`, `.wbfs`, `.gcz`, `.wia`) into `work/game/` (`sys/` + `files/`, gitignored).
 2. `tools/find_idle_loops.py` locates your disc's `OSThread::SelectThread` idle spin loop (`0x805BCCB0`) and configures `StaticRecompIdlePC` in `SB4E01.ini` so the game idles cleanly without pegging CPU cores at 60 Hz.
 3. **DolRecomp** translates all `1,637,736` PowerPC Broadway instructions in `sys/main.dol` (`text[0]` 2,504 + `text[1]` 1,635,232) into split C chunks (`401` chunks, `0` unknown instructions).
-4. **Clang (`-O3` + ThinLTO)** compiles the generated C into a native shared library (`gSB4E01_recomp.dll` / `.so` / `.dylib`). Note: Unlike many GameCube games, Super Mario Galaxy 2 has **zero `.rel` overlays** (`0` `.rel` files; **100% of game code lives in `main.dol`** and runs natively in x86-64!).
+4. **Clang (`-O3` + ThinLTO)** compiles the generated C into a native shared library (`gSB4E01_recomp.dll` / `.so` / `.dylib`). Note: Unlike many Wii titles, Super Mario Galaxy 2 has **zero `.rel` overlays** (`0` `.rel` files; **100% of game code lives in `main.dol`** and runs natively in x86-64!).
 5. **ModernGekko** (RecompCore / Dolphin-derived runtime) loads `gSB4E01_recomp`, runs `main.dol` natively, and provides Vulkan/OpenGL/D3D11 graphics, Cubeb audio, SDL3 gamepad support, save states, native motion controls, and netplay.
 
 ## Prerequisites
