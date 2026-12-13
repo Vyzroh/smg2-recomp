@@ -1,0 +1,74 @@
+# ==============================================================================
+# STRICT ZERO-GAME-FILES POLICY
+# Never commit Nintendo disc images, extracted game files, DOL/REL binaries,
+# assets, saves, or generated game C code.
+# ==============================================================================
+
+# Disc images & console executables
+*.iso
+*.rvz
+*.gcm
+*.gcz
+*.wia
+*.wbfs
+*.ciso
+*.tgc
+*.nkit.iso
+*.wad
+*.dol
+*.rel
+*.bnr
+*.thp
+*.gci
+*.raw
+*.arc
+*.rarc
+*.szs
+*.brsar
+*.brstm
+*.ast
+*.bmd
+*.bdl
+*.tmd
+*.tik
+*.cert
+
+# Local working & extracted directories
+iso/
+work/
+extracted/
+generated/
+user/
+Game/
+Wii/
+Sys/GC/dsp_rom.bin
+Sys/GC/dsp_coef.bin
+
+# Build outputs & compiled artifacts
+build/
+build-*/
+cmake-build-*/
+dist/
+out/
+extern/
+database/
+CMakeUserPresets.json
+.cache/
+
+# Profile-guided optimization & logs
+*.profraw
+*.profdata
+*.sav
+*.dtm
+*.log
+logs/
+
+# Python / OS / IDE
+__pycache__/
+*.py[cod]
+.venv/
+.DS_Store
+Thumbs.db
+.vs/
+.vscode/
+*.user

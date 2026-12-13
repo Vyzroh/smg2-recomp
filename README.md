@@ -1,0 +1,150 @@
+# Super Mario Galaxy 2 Recompiled (`SB4E01`)
+
+A static recompilation project that builds a native PC port of **Super Mario Galaxy 2 (USA / `SB4E01`, Rev 0)** using [DolRecomp](https://github.com/ExpansionPak/DolRecomp) and [ModernGekko](https://github.com/ExpansionPak/ModernGekko).
+
+> **Legal / No Game Files Notice**
+> This repository contains **zero Nintendo game files, disc images, executables, assets, or generated game code**. You must supply your own legally dumped copy of *Super Mario Galaxy 2* (USA, `SB4E01`, `.iso`, `.rvz`, `.wbfs`, `.gcz`, `.wia`, or extracted folder). All extraction and static recompilation happen locally on your machine.
+
+## How It Works
+
+1. `SMG2RecompPrepare` (native C++ using Dolphin's `DiscIO`) decrypts and extracts your local *Super Mario Galaxy 2* Wii disc (`.iso`, `.rvz`, `.wbfs`, `.gcz`, `.wia`) into `work/game/` (`sys/` + `files/`, gitignored).
+2. `tools/find_idle_loops.py` locates your disc's `OSThread::SelectThread` idle spin loop (`0x805BCCB0`) and configures `StaticRecompIdlePC` in `SB4E01.ini` so the game idles cleanly without pegging CPU cores at 60 Hz.
+3. **DolRecomp** translates all `1,637,736` PowerPC Broadway instructions in `sys/main.dol` (`text[0]` 2,504 + `text[1]` 1,635,232) into split C chunks (`401` chunks, `0` unknown instructions).
+4. **Clang (`-O3` + ThinLTO)** compiles the generated C into a native shared library (`gSB4E01_recomp.dll` / `.so` / `.dylib`). Note: Unlike many GameCube games, Super Mario Galaxy 2 has **zero `.rel` overlays** (`0` `.rel` files; **100% of game code lives in `main.dol`** and runs natively in x86-64!).
+5. **ModernGekko** (RecompCore / Dolphin-derived runtime) loads `gSB4E01_recomp`, runs `main.dol` natively, and provides Vulkan/OpenGL/D3D11 graphics, Cubeb audio, SDL3 gamepad support, save states, native motion controls, and netplay.
+
+## Prerequisites
+
+### Windows (Primary / Tested)
+- **Git**
+- **Python 3.10+**
+- **Visual Studio 2022** (or Build Tools) with the **Desktop development with C++** workload (MSVC x64 + Windows SDK)
+- **CMake**, **Ninja**, and **LLVM/Clang** (recommended for full performance compilation)
+  - Quick install via [Scoop](https://scoop.sh):
+    ```powershell
+    scoop install cmake ninja llvm
+    ```
+- Your own dumped **Super Mario Galaxy 2 (USA)** Wii disc image (`.iso`, `.rvz`, `.wbfs`, `.gcz`, `.wia`) or extracted folder.
+
+### Linux / macOS
+- **CMake**, **Ninja**, **Clang**, **Python 3.10+**, and the platform dependencies documented in [ModernGekko-Template](https://github.com/ExpansionPak/ModernGekko-Template#dependencies).
+
+## Quick Start
+
+1. Clone this repository with submodules:
+   ```bash
+   git clone --recurse-submodules https://github.com/Vyzroh/smg2-recomp.git
+   cd smg2-recomp
+   ```
+   *(If you cloned without `--recurse-submodules`, `setup.py` will initialize them automatically.)*
+
+2. Run the one-command setup with your own Super Mario Galaxy 2 disc image:
+   ```bash
+   python setup.py --disc "path/to/Super Mario Galaxy 2 (USA).iso"
+   ```
+   This builds the runtime and recompiler, extracts your disc locally into `work/game/`, recompiles `main.dol` into `gSB4E01_recomp.dll`, and stages a self-contained portable folder in `dist/SMG2Recomp/`.
+
+3. Play:
+   ```bash
+   python play.py           # Opens the SMG2Recomp GUI launcher (settings, controls, Netplay, Play)
+   python play.py --direct  # Boots directly into local play
+   ```
+
+## Control Presets & Options
+
+SMG2 Recompiled supports flexible control schemes via `--controls <preset>` or the RecompLauncher Controls settings:
+
+1. **`auto` (default):** Automatically detects connected SDL3 gamepads; uses `gamepad-gyro` if a controller with a hardware IMU gyro is detected (DualSense / DualShock 4 / Switch Pro), otherwise falls back to `gamepad-stick`, or `kbm` on keyboard-only systems.
+2. **`gamepad-stick` (Hybrid 3D All-Stars Style):**
+   - **Left Stick:** Nunchuk move & Fluzzard / Star Ball tilt
+   - **A (`Button S`):** Jump
+   - **X / Y:** Spin Attack (Shake)
+   - **B / RT:** Shoot Star Bit / Yoshi Tongue / Pull Star
+   - **LT:** Z Crouch / Ground Pound / Long Jump
+   - **LB / R3:** C Center Camera
+   - **Right Stick (+ Mouse fallback on Windows):** IR Pointer
+   - **D-Pad:** Camera control
+   - **Start (`+`), Back (`-`):** Pause / Map menus
+3. **`gamepad-gyro` (Native Motion Gyroscope):**
+   - Same face/stick bindings as `gamepad-stick`
+   - **Native SDL3 IMU Gyroscope & Accelerometer:** True physical pointer aiming and tilt controls for Fluzzard / Star Ball sections (DualSense, DualShock 4, Switch Pro Controller)
+   - **R3 / RB:** Recenter pointer
+   - **Right Stick:** Secondary pointer nudge / calibration assist
+4. **`kbm` (Keyboard + Mouse):**
+   - **WASD:** Move & Tilt
+   - **Mouse:** 1:1 IR Pointer
+   - **Space:** Jump (A)
+   - **LMB / F / Q:** Spin Attack (Shake)
+   - **RMB:** Star Bit / Yoshi Tongue (B)
+   - **Shift / Ctrl:** Crouch / Ground Pound (Z)
+   - **E / MMB:** Center Camera (C)
+   - **Arrows:** D-Pad
+   - **Enter / Esc (`+`), Tab (`-`):** Menus
+
+## Multiplayer & Co-Star Mode
+
+### Local 2-Player Co-Star Luma
+- Enabled by default (`[Wiimote2]` active via `--co-star`). Toggle off with `--single-player`.
+- Player 2 uses a 2nd connected SDL3 gamepad, or Mouse+Click when Player 1 is using a gamepad on Windows. Player 2 can collect Star Bits, freeze enemies, stun hazards, and jump on platforms.
+
+### Online Co-Star Netplay (Direct-IP UDP)
+Play co-op online with friends over UDP lockstep Netplay with automatic save sync and adaptive input buffering:
+- **Via GUI Launcher:** Run `python play.py` (or `SMG2Recomp.exe`) → click **Host Netplay** or **Join Netplay**.
+- **Via CLI:**
+  ```bash
+  # Open the in-runner Online Co-Star Host / Join dialog
+  python play.py --netplay
+
+  # Host a session directly on UDP port 2626 (forward UDP 2626 or use LAN / Tailscale / ZeroTier)
+  python play.py --host --port 2626 --name Mario
+
+  # Join a host session directly
+  python play.py --join <host-ip> --port 2626 --name Luma
+  ```
+
+## Recomp Achievements & Portable SDK
+
+- **Recomp Achievements:** Built-in Wii MEM1 + MEM2 live RAM reader polling at 60 Hz for RecompLauncher achievements, Beaten/Mastered tracking, and leaderboards. Automatically acts as a safe no-op outside RecompLauncher.
+- **Portable Recomp SDK:** Release zips bundle `dolrecomp` and `recomp-sdk/` for full developer extensibility.
+
+## RecompLauncher Integration & Releases
+
+This project ships a schema-validated `recomplauncher.json` manifest and a headless setup helper (`SMG2RecompPrepare`) so players can install, configure, and play through [RecompLauncher](https://github.com/elripalda/RecompLauncher).
+
+To package a clean, zero-game-data GitHub Release zip:
+```bash
+python tools/package_release.py --version 0.1.0
+```
+This validates `recomplauncher.json`, verifies zero copyrighted game files or compiled game modules are tracked, and outputs `dist/SMG2Recomp-v0.1.0-Windows-x64.zip`.
+
+## Supported Discs
+
+| Region | Disc ID | Revision | Retail Size | Redump CRC-32 | `main.dol` SHA-256 | `StaticRecompIdlePC` |
+| --- | --- | --- | --- | --- | --- | --- |
+| USA | `SB4E01` | Rev 0 | `4,699,979,776` | `fbc19306` | `abea6b0c498c4af90b17cfa08d54a01781186f097bee3e0761dbfb4838cbc281` | `0x805BCCB0` |
+
+## Repository Layout
+
+```text
+config/GameSettings/SB4E01.ini   Super Mario Galaxy 2 runtime & GX/EFB settings
+lib/ModernGekko/                 Submodule: ModernGekko runtime + RecompCore + DolRecomp
+lib/RecompAchievements/          Submodule: Recomp Achievements SDK (Wii MEM1 + MEM2)
+tools/smg2_controls.hpp          Wii Remote + Nunchuk & Co-Star Luma control presets
+tools/smg2_prepare.cpp           Headless Wii disc extractor & RecompLauncher setup helper
+tools/smg2_run.cpp               Native runner (presets, Co-Star, Netplay, Achievements)
+tools/smg2_netplay.cpp           2-Player Co-Star Luma Direct-IP UDP Netplay lobby
+tools/find_idle_loops.py         Detects Revolution SDK OSThread::SelectThread idle PC
+tools/verify_clean_repo.py       Verifies zero copyrighted game data is tracked in Git
+tools/package_release.py         Builds clean RecompLauncher release zips
+tools/test_release_e2e.py        End-to-end verifier for unpacked release zips & Netplay
+setup.py                         End-to-end build, extract, recompile, and stage script
+play.py                          Launcher helper for dist/SMG2Recomp/
+```
+
+## Credits & License
+
+- **[DolRecomp](https://github.com/ExpansionPak/DolRecomp)** — PowerPC Gekko static recompiler (GPL-3.0)
+- **[ModernGekko](https://github.com/ExpansionPak/ModernGekko)** & **[RecompCore](https://github.com/ExpansionPak/RecompCore)** — Native GameCube/Wii runtime (GPL-3.0 / Dolphin GPL-2.0+)
+- **[GameCube Static Recomp Guide](https://github.com/Spaced1127/GameCube-Static-Recomp-Guide)** — Reference methodology for `StaticRecompIdlePC`, Clang module compilation, and clean distribution
+
+This repository is licensed under the **GNU General Public License v3.0** (`LICENSE`), matching ModernGekko and DolRecomp.

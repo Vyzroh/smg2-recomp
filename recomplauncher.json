@@ -1,0 +1,268 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Super Mario Galaxy 2 Recompiled",
+  "repo": "Vyzroh/smg2-recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Super Mario Galaxy 2 (USA) Wii disc image (.iso, .rvz, .wbfs) or extracted folder (SB4E01)",
+      "help": "Provide your legally dumped USA copy of Super Mario Galaxy 2 (SB4E01).",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": ["iso", "rvz", "wbfs", "gcz", "wia"]
+        },
+        {
+          "type": "folder"
+        }
+      ],
+      "check": {
+        "ids": ["SB4E01"]
+      },
+      "dumps": [
+        {
+          "name": "USA (En,Fr,Es)",
+          "size": 4699979776,
+          "crc32": "fbc19306"
+        }
+      ]
+    }
+  ],
+  "prepare": {
+    "program": ["SMG2RecompPrepare.exe", "SMG2RecompPrepare"],
+    "args": ["--data", "{data}", "--game={input:game}"],
+    "label": "Extracting Super Mario Galaxy 2 game files",
+    "done": [
+      "{data}/Game/sys/main.dol",
+      "{data}/Game/sys/boot.bin"
+    ],
+    "keeps_copy": true
+  },
+  "start": {
+    "program": ["SMG2RecompRunner.exe", "SMG2RecompRunner"],
+    "args": [
+      "--game",
+      "{data}/Game",
+      "--user-dir",
+      "{data}",
+      "--allow-interpreter"
+    ]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{data}/config.ini"
+        }
+      ],
+      "ensure": {
+        "Video/resolution": "1920x1080",
+        "Video/backend": "Vulkan"
+      },
+      "new": {
+        "Video/resolution": "1920x1080",
+        "Video/backend": "Vulkan",
+        "Video/fullscreen": "true",
+        "Video/show_fps_in_title": "false",
+        "Netplay/nickname": "Player",
+        "Netplay/address": "127.0.0.1",
+        "Netplay/port": "2626",
+        "Netplay/buffer": "auto"
+      }
+    }
+  ],
+  "groups": [
+    { "id": "Display" },
+    { "id": "Controls" },
+    { "id": "Audio" },
+    { "id": "Multiplayer" }
+  ],
+  "settings": [
+    {
+      "id": "resolution",
+      "group": "Display",
+      "label": "Internal Resolution",
+      "help": "Internal Wii EFB rendering scale, independent of window size.",
+      "choices": [
+        { "label": "1x Native (640x528)", "set": { "Video/resolution": "640x528" } },
+        { "label": "2x (1280x720)", "set": { "Video/resolution": "1280x720" } },
+        { "label": "3x (1920x1080)", "set": { "Video/resolution": "1920x1080" } },
+        { "label": "4x (2560x1440)", "set": { "Video/resolution": "2560x1440" } },
+        { "label": "6x (3840x2160)", "set": { "Video/resolution": "3840x2160" } }
+      ],
+      "defaults": {
+        "Video/resolution": "1920x1080"
+      }
+    },
+    {
+      "id": "backend",
+      "group": "Display",
+      "label": "Graphics Backend",
+      "help": "Vulkan is recommended for best performance and stability.",
+      "choices": [
+        { "label": "Vulkan", "set": { "Video/backend": "Vulkan" } },
+        { "label": "OpenGL", "set": { "Video/backend": "OpenGL" } }
+      ],
+      "defaults": {
+        "Video/backend": "Vulkan"
+      }
+    },
+    {
+      "id": "window",
+      "group": "Display",
+      "label": "Display Mode",
+      "help": "Start in fullscreen or a resizable window.",
+      "choices": [
+        { "label": "Fullscreen", "set": { "Video/fullscreen": "true" } },
+        { "label": "Windowed", "set": { "Video/fullscreen": "false" } }
+      ],
+      "defaults": {
+        "Video/fullscreen": "true"
+      }
+    },
+    {
+      "id": "fps_title",
+      "group": "Display",
+      "advanced": true,
+      "label": "Show FPS in Window Title",
+      "help": "Display frame rate in the title bar when running windowed.",
+      "choices": [
+        { "label": "Off", "set": { "Video/show_fps_in_title": "false" } },
+        { "label": "On", "set": { "Video/show_fps_in_title": "true" } }
+      ],
+      "defaults": {
+        "Video/show_fps_in_title": "false"
+      }
+    },
+    {
+      "id": "controls_preset",
+      "group": "Controls",
+      "label": "Wii Remote + Nunchuk Preset",
+      "help": "Choose how the Star Bit IR pointer, Spin shake, and Fluzzard/Star Ball tilt are mapped.",
+      "in": "args",
+      "choices": [
+        { "label": "Auto (Gyro if detected, else Hybrid Stick / KBM)", "args": ["--controls", "auto"] },
+        { "label": "Hybrid Gamepad (3D All-Stars: R-Stick + Mouse Pointer)", "args": ["--controls", "gamepad-stick"] },
+        { "label": "Gamepad + Native Gyro (DualSense / Switch Pro)", "args": ["--controls", "gamepad-gyro"] },
+        { "label": "Keyboard + Mouse (WASD + Mouse Pointer)", "args": ["--controls", "kbm"] }
+      ]
+    },
+    {
+      "id": "costar_luma",
+      "group": "Controls",
+      "label": "Local Player 2 (Co-Star Luma)",
+      "help": "Enable a second Wii Remote for local Co-Star Luma (uses 2nd gamepad, or Mouse when P1 uses a gamepad).",
+      "in": "args",
+      "choices": [
+        { "label": "Enabled (2P Co-Star Luma)", "args": ["--co-star"] },
+        { "label": "Single Player Only", "args": ["--single-player"] }
+      ]
+    },
+    {
+      "id": "audio",
+      "group": "Audio",
+      "label": "Audio Output",
+      "help": "Enable or mute game audio.",
+      "in": "args",
+      "choices": [
+        { "label": "Enabled (Cubeb)", "args": [] },
+        { "label": "Muted", "args": ["--mute"] }
+      ]
+    },
+    {
+      "id": "play_mode",
+      "group": "Multiplayer",
+      "label": "Multiplayer Mode",
+      "help": "Play Solo or Local 2P Co-Star Luma, or host/join Online Co-Star Netplay over Direct-IP UDP.",
+      "in": "args",
+      "choices": [
+        { "label": "Local (1P / 2P Co-Star Luma)", "args": [] },
+        { "label": "Online Co-Star Netplay (Host / Join)", "args": ["--netplay-menu"] },
+        { "label": "Quick Host Online Co-Star (Port 2626)", "args": ["--netplay-host"] }
+      ]
+    },
+    {
+      "id": "netplay_buffer",
+      "group": "Multiplayer",
+      "label": "Netplay Input Buffer",
+      "advanced": true,
+      "help": "Frames of input delay used when hosting Online Co-Star Netplay. Auto adapts to player ping.",
+      "in": "main",
+      "defaults": {
+        "Netplay/buffer": "auto"
+      },
+      "choices": [
+        { "label": "Auto (Recommended)", "set": { "Netplay/buffer": "auto" } },
+        { "label": "2 frames (LAN)", "set": { "Netplay/buffer": "2" } },
+        { "label": "4 frames", "set": { "Netplay/buffer": "4" } },
+        { "label": "6 frames", "set": { "Netplay/buffer": "6" } },
+        { "label": "8 frames", "set": { "Netplay/buffer": "8" } }
+      ]
+    }
+  ],
+  "looks": {
+    "graphics_key": "Video/backend",
+    "in": "main"
+  },
+  "saves": [
+    "{data}/Wii",
+    "{data}/StateSaves"
+  ],
+  "folders": {
+    "game": [
+      { "path": "{data}/Game" }
+    ],
+    "logs": [
+      { "path": "{data}/Logs" }
+    ],
+    "mods": [
+      { "path": "{data}/Mods" }
+    ],
+    "cache": [
+      { "path": "{data}/Cache" }
+    ]
+  },
+  "actions": [
+    {
+      "id": "mods",
+      "label": "Open Mods Folder",
+      "help": "Drop .mgm code mod packages here.",
+      "open": "mods"
+    },
+    {
+      "id": "logs",
+      "label": "Open Logs Folder",
+      "help": "Runtime logs for troubleshooting.",
+      "open": "logs"
+    },
+    {
+      "id": "clear_cache",
+      "label": "Clear Shader Cache",
+      "help": "Deletes compiled shader pipelines so they rebuild on next launch.",
+      "clear": "cache"
+    }
+  ],
+  "system": {
+    "windows": {
+      "version": "10",
+      "graphics": {
+        "vulkan": "1.1"
+      }
+    },
+    "linux": {
+      "graphics": {
+        "vulkan": "1.1"
+      }
+    },
+    "macos": {
+      "version": "13",
+      "graphics": {
+        "metal": "2"
+      }
+    }
+  }
+}
