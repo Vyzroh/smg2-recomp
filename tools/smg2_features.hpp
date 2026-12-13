@@ -3,6 +3,9 @@
 // Super Mario Galaxy 2 (SB4E01) Quality-of-Life Features:
 //   1. Persistent user settings ({user_dir}/smg2.ini):
 //      - [Audio]    volume (0..100, default 100)
+//      - [Display]  aspect_ratio (auto|16:9|4:3|21:9|32:9|stretch, default auto),
+//                   vsync (default true), anisotropy (1|2|4|8|16, default 16),
+//                   msaa (1|2|4|8, default 1), show_fps (default false)
 //      - [Autosave] native_backup_enabled (default true), native_backup_slots (1..20, default 5),
 //                   enabled (default false — opt-in savestate checkpoints),
 //                   interval_minutes (0..60, default 0), slots (1..10, default 3),
@@ -25,11 +28,14 @@
 
 #include "AudioCommon/AudioCommon.h"
 #include "Common/Config/Config.h"
+#include "Core/Config/GraphicsSettings.h"
 #include "Core/Config/MainSettings.h"
+#include "Core/Config/SYSCONFSettings.h"
 #include "Core/Core.h"
 #include "Core/State.h"
 #include "Core/System.h"
 #include "VideoCommon/OnScreenDisplay.h"
+#include "VideoCommon/VideoConfig.h"
 
 #include <algorithm>
 #include <cctype>
@@ -74,6 +80,11 @@ inline constexpr int kMaxAutosaveSlots = 10;
 
 struct Smg2Settings {
   int audio_volume = 100;                  // [Audio] volume (0..100)
+  std::string aspect_ratio = "auto";       // [Display] aspect_ratio (auto|16:9|4:3|21:9|32:9|stretch)
+  bool vsync = true;                       // [Display] vsync (default true)
+  int anisotropy = 16;                     // [Display] anisotropy (1|2|4|8|16, default 16)
+  int msaa = 1;                            // [Display] msaa (1|2|4|8, default 1)
+  bool show_fps = false;                   // [Display] show_fps (default false)
   bool native_backup_enabled = true;       // [Autosave] native_backup_enabled (default true)
   int native_backup_slots = 5;             // [Autosave] native_backup_slots (1..20, default 5)
   bool autosave_enabled = false;           // [Autosave] enabled (default false; opt-in savestates)
@@ -136,8 +147,54 @@ inline std::optional<bool> ParseBool(std::string_view s) {
   return std::nullopt;
 }
 
+inline std::optional<std::string> ParseAspectRatio(std::string_view s) {
+  const std::string lower = LowerAscii(TrimAscii(s));
+  if (lower == "auto" || lower == "16:9" || lower == "4:3" || lower == "21:9" ||
+      lower == "32:9" || lower == "stretch") {
+    return lower;
+  }
+  return std::nullopt;
+}
+
+inline std::string NormalizeAspectRatio(std::string_view s) {
+  return ParseAspectRatio(s).value_or("auto");
+}
+
+inline int ClampAnisotropy(int value) {
+  if (value <= 1)
+    return 1;
+  if (value <= 2)
+    return 2;
+  if (value <= 4)
+    return 4;
+  if (value <= 8)
+    return 8;
+  return 16;
+}
+
+inline bool IsValidAnisotropy(int value) {
+  return value == 1 || value == 2 || value == 4 || value == 8 || value == 16;
+}
+
+inline int ClampMsaa(int value) {
+  if (value <= 1)
+    return 1;
+  if (value <= 2)
+    return 2;
+  if (value <= 4)
+    return 4;
+  return 8;
+}
+
+inline bool IsValidMsaa(int value) {
+  return value == 1 || value == 2 || value == 4 || value == 8;
+}
+
 inline Smg2Settings ClampSettings(Smg2Settings s) {
   s.audio_volume = std::clamp(s.audio_volume, kMinVolume, kMaxVolume);
+  s.aspect_ratio = NormalizeAspectRatio(s.aspect_ratio);
+  s.anisotropy = ClampAnisotropy(s.anisotropy);
+  s.msaa = ClampMsaa(s.msaa);
   s.native_backup_slots =
       std::clamp(s.native_backup_slots, kMinNativeBackupSlots, kMaxNativeBackupSlots);
   s.autosave_interval_minutes =
@@ -299,6 +356,23 @@ inline Smg2Settings LoadSmg2SettingsUnlocked(const std::filesystem::path& user_d
         if (const auto v = ParseInt(val))
           settings.audio_volume = *v;
       }
+    } else if (section == "display") {
+      if (key == "aspect_ratio") {
+        if (const auto ar = ParseAspectRatio(val))
+          settings.aspect_ratio = *ar;
+      } else if (key == "vsync") {
+        if (const auto b = ParseBool(val))
+          settings.vsync = *b;
+      } else if (key == "anisotropy") {
+        if (const auto v = ParseInt(val))
+          settings.anisotropy = *v;
+      } else if (key == "msaa") {
+        if (const auto v = ParseInt(val))
+          settings.msaa = *v;
+      } else if (key == "show_fps") {
+        if (const auto b = ParseBool(val))
+          settings.show_fps = *b;
+      }
     } else if (section == "autosave") {
       if (key == "native_backup_enabled") {
         if (const auto b = ParseBool(val))
@@ -341,6 +415,12 @@ inline bool SaveSmg2SettingsUnlocked(const std::filesystem::path& user_dir,
   out << "# Super Mario Galaxy 2 Recompiled - User Settings\n\n"
       << "[Audio]\n"
       << "volume = " << s.audio_volume << "\n\n"
+      << "[Display]\n"
+      << "aspect_ratio = " << s.aspect_ratio << "\n"
+      << "vsync = " << (s.vsync ? "true" : "false") << "\n"
+      << "anisotropy = " << s.anisotropy << "\n"
+      << "msaa = " << s.msaa << "\n"
+      << "show_fps = " << (s.show_fps ? "true" : "false") << "\n\n"
       << "[Autosave]\n"
       << "native_backup_enabled = " << (s.native_backup_enabled ? "true" : "false") << "\n"
       << "native_backup_slots = " << s.native_backup_slots << "\n"
@@ -353,6 +433,18 @@ inline bool SaveSmg2SettingsUnlocked(const std::filesystem::path& user_dir,
 }
 
 }  // namespace detail
+
+inline std::optional<std::string> ParseAspectRatio(std::string_view s) {
+  return detail::ParseAspectRatio(s);
+}
+
+inline bool IsValidAnisotropy(int value) {
+  return detail::IsValidAnisotropy(value);
+}
+
+inline bool IsValidMsaa(int value) {
+  return detail::IsValidMsaa(value);
+}
 
 inline std::filesystem::path SettingsPath(const std::filesystem::path& user_dir) {
   return user_dir / kSettingsFileName;
@@ -388,6 +480,81 @@ inline void ApplyAudioVolume(int volume, bool muted) {
   } else if (SoundStream* stream = system.GetSoundStream()) {
     stream->SetVolume(muted ? 0 : clamped);
   }
+}
+
+inline AnisotropicFilteringMode ToAnisotropicFilteringMode(int anisotropy) {
+  switch (detail::ClampAnisotropy(anisotropy)) {
+  case 1:
+    return AnisotropicFilteringMode::Force1x;
+  case 2:
+    return AnisotropicFilteringMode::Force2x;
+  case 4:
+    return AnisotropicFilteringMode::Force4x;
+  case 8:
+    return AnisotropicFilteringMode::Force8x;
+  case 16:
+  default:
+    return AnisotropicFilteringMode::Force16x;
+  }
+}
+
+// Enforces rock-solid 59.94 Hz frame pacing and applies aspect ratio, widescreen,
+// VSync, MSAA, anisotropic filtering, and FPS overlay settings to Dolphin config.
+inline void ApplyDisplayAndPacingSettings(const Smg2Settings& raw_settings, bool headless) {
+  const Smg2Settings s = detail::ClampSettings(raw_settings);
+  const bool has_base = static_cast<bool>(Config::GetLayer(Config::LayerType::Base));
+  const bool has_current = static_cast<bool>(Config::GetLayer(Config::LayerType::CurrentRun));
+  const auto set_both = [&](const auto& info, const auto& value) {
+    if (has_base)
+      Config::SetBase(info, value);
+    if (has_current)
+      Config::SetCurrent(info, value);
+  };
+
+  // Lock 59.94 Hz physics pacing and smooth Cubeb audio.
+  set_both(Config::MAIN_FAST_DISC_SPEED, false);
+  set_both(Config::MAIN_EMULATION_SPEED, 1.0f);
+  set_both(Config::MAIN_SYNC_ON_SKIP_IDLE, true);
+  set_both(Config::MAIN_PRECISION_FRAME_TIMING, true);
+  set_both(Config::MAIN_AUDIO_FILL_GAPS, true);
+  set_both(Config::MAIN_AUDIO_PRESERVE_PITCH, true);
+  set_both(Config::GFX_HACK_IMMEDIATE_XFB, false);
+
+  // Aspect ratio & Wii widescreen flag.
+  if (s.aspect_ratio == "16:9") {
+    set_both(Config::SYSCONF_WIDESCREEN, true);
+    set_both(Config::GFX_ASPECT_RATIO, AspectMode::ForceWide);
+    set_both(Config::GFX_WIDESCREEN_HACK, false);
+  } else if (s.aspect_ratio == "4:3") {
+    set_both(Config::SYSCONF_WIDESCREEN, false);
+    set_both(Config::GFX_ASPECT_RATIO, AspectMode::ForceStandard);
+    set_both(Config::GFX_WIDESCREEN_HACK, false);
+  } else if (s.aspect_ratio == "21:9") {
+    set_both(Config::SYSCONF_WIDESCREEN, true);
+    set_both(Config::GFX_ASPECT_RATIO, AspectMode::Custom);
+    set_both(Config::GFX_CUSTOM_ASPECT_RATIO_WIDTH, 21);
+    set_both(Config::GFX_CUSTOM_ASPECT_RATIO_HEIGHT, 9);
+    set_both(Config::GFX_WIDESCREEN_HACK, true);
+  } else if (s.aspect_ratio == "32:9") {
+    set_both(Config::SYSCONF_WIDESCREEN, true);
+    set_both(Config::GFX_ASPECT_RATIO, AspectMode::Custom);
+    set_both(Config::GFX_CUSTOM_ASPECT_RATIO_WIDTH, 32);
+    set_both(Config::GFX_CUSTOM_ASPECT_RATIO_HEIGHT, 9);
+    set_both(Config::GFX_WIDESCREEN_HACK, true);
+  } else if (s.aspect_ratio == "stretch") {
+    set_both(Config::SYSCONF_WIDESCREEN, true);
+    set_both(Config::GFX_ASPECT_RATIO, AspectMode::Stretch);
+    set_both(Config::GFX_WIDESCREEN_HACK, false);
+  } else {
+    set_both(Config::SYSCONF_WIDESCREEN, true);
+    set_both(Config::GFX_ASPECT_RATIO, AspectMode::Auto);
+    set_both(Config::GFX_WIDESCREEN_HACK, false);
+  }
+
+  set_both(Config::GFX_VSYNC, !headless && s.vsync);
+  set_both(Config::GFX_SHOW_FPS, !headless && s.show_fps);
+  set_both(Config::GFX_MSAA, headless ? 1u : static_cast<u32>(s.msaa));
+  set_both(Config::GFX_ENHANCE_MAX_ANISOTROPY, ToAnisotropicFilteringMode(s.anisotropy));
 }
 
 class VolumeController {

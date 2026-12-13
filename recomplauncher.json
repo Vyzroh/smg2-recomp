@@ -84,6 +84,11 @@
       ],
       "ensure": {
         "Audio/volume": "100",
+        "Display/aspect_ratio": "auto",
+        "Display/vsync": "true",
+        "Display/anisotropy": "16",
+        "Display/msaa": "1",
+        "Display/show_fps": "false",
         "Autosave/native_backup_enabled": "true",
         "Autosave/native_backup_slots": "5",
         "Autosave/enabled": "false",
@@ -93,6 +98,11 @@
       },
       "new": {
         "Audio/volume": "100",
+        "Display/aspect_ratio": "auto",
+        "Display/vsync": "true",
+        "Display/anisotropy": "16",
+        "Display/msaa": "1",
+        "Display/show_fps": "false",
         "Autosave/native_backup_enabled": "true",
         "Autosave/native_backup_slots": "5",
         "Autosave/enabled": "false",
@@ -120,10 +130,93 @@
         { "label": "2x (1280x720)", "set": { "Video/resolution": "1280x720" } },
         { "label": "3x (1920x1080)", "set": { "Video/resolution": "1920x1080" } },
         { "label": "4x (2560x1440)", "set": { "Video/resolution": "2560x1440" } },
-        { "label": "6x (3840x2160)", "set": { "Video/resolution": "3840x2160" } }
+        { "label": "6x (4K 3840x2160)", "set": { "Video/resolution": "3840x2160" } },
+        { "label": "8x (5K 5120x2880)", "set": { "Video/resolution": "5120x2880" } },
+        { "label": "12x (8K 7680x4320)", "set": { "Video/resolution": "7680x4320" } }
       ],
       "defaults": {
         "Video/resolution": "1920x1080"
+      }
+    },
+    {
+      "id": "aspect_ratio",
+      "group": "Display",
+      "label": "Aspect Ratio & Widescreen",
+      "help": "SMG2 supports native 16:9 widescreen. Ultrawide modes enable Dolphin's Widescreen Hack.",
+      "in": "smg2",
+      "choices": [
+        { "label": "Auto — Native 16:9 (Default)", "set": { "Display/aspect_ratio": "auto" } },
+        { "label": "Force 16:9", "set": { "Display/aspect_ratio": "16:9" } },
+        { "label": "Force 4:3", "set": { "Display/aspect_ratio": "4:3" } },
+        { "label": "Ultrawide 21:9 (Widescreen Hack)", "set": { "Display/aspect_ratio": "21:9" } },
+        { "label": "Super Ultrawide 32:9 (Widescreen Hack)", "set": { "Display/aspect_ratio": "32:9" } },
+        { "label": "Stretch to Window", "set": { "Display/aspect_ratio": "stretch" } }
+      ],
+      "defaults": {
+        "Display/aspect_ratio": "auto"
+      }
+    },
+    {
+      "id": "vsync",
+      "group": "Display",
+      "label": "VSync (59.94 Hz Frame Pacing)",
+      "help": "Synchronizes presentation to your display to prevent tearing while keeping SMG2 locked to its native 59.94 Hz physics tick.",
+      "in": "smg2",
+      "choices": [
+        { "label": "On — Tear-Free 60 Hz (Default)", "set": { "Display/vsync": "true" } },
+        { "label": "Off", "set": { "Display/vsync": "false" } }
+      ],
+      "defaults": {
+        "Display/vsync": "true"
+      }
+    },
+    {
+      "id": "anisotropy",
+      "group": "Display",
+      "label": "Anisotropic Filtering",
+      "help": "Sharpens textures viewed at steep angles (recommended 16x for 4K+).",
+      "in": "smg2",
+      "choices": [
+        { "label": "16x (Default)", "set": { "Display/anisotropy": "16" } },
+        { "label": "8x", "set": { "Display/anisotropy": "8" } },
+        { "label": "4x", "set": { "Display/anisotropy": "4" } },
+        { "label": "2x", "set": { "Display/anisotropy": "2" } },
+        { "label": "Off (1x)", "set": { "Display/anisotropy": "1" } }
+      ],
+      "defaults": {
+        "Display/anisotropy": "16"
+      }
+    },
+    {
+      "id": "msaa",
+      "group": "Display",
+      "advanced": true,
+      "label": "Anti-Aliasing (MSAA)",
+      "help": "Hardware multisample anti-aliasing for smoother geometry edges.",
+      "in": "smg2",
+      "choices": [
+        { "label": "Off (Default)", "set": { "Display/msaa": "1" } },
+        { "label": "2x MSAA", "set": { "Display/msaa": "2" } },
+        { "label": "4x MSAA", "set": { "Display/msaa": "4" } },
+        { "label": "8x MSAA", "set": { "Display/msaa": "8" } }
+      ],
+      "defaults": {
+        "Display/msaa": "1"
+      }
+    },
+    {
+      "id": "show_fps",
+      "group": "Display",
+      "advanced": true,
+      "label": "In-Game FPS Overlay",
+      "help": "Show Dolphin's live FPS/VPS counter inside the viewport.",
+      "in": "smg2",
+      "choices": [
+        { "label": "Off (Default)", "set": { "Display/show_fps": "false" } },
+        { "label": "On (In-Game FPS Overlay)", "set": { "Display/show_fps": "true" } }
+      ],
+      "defaults": {
+        "Display/show_fps": "false"
       }
     },
     {

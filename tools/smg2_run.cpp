@@ -115,6 +115,8 @@ void Usage() {
                " [--game <extracted-root>] [--module <path>]\n"
                "       [--user-dir <path>] [--title <text>] [--load-state <path>]\n"
                "       [--graphics <backend>] [--audio <backend>] [--mute] [--volume <0-100>]\n"
+               "       [--aspect <auto|16:9|4:3|21:9|32:9|stretch>] [--vsync | --no-vsync]\n"
+               "       [--anisotropy <1|2|4|8|16>] [--msaa <1|2|4|8>] [--show-fps | --no-show-fps]\n"
                "       [--autosave <minutes>] [--autosave-seconds <seconds>]\n"
                "       [--autosave-slots <1-10>] [--resume-autosave] [--no-autosave]\n"
                "       [--controls <auto|gamepad-stick|gamepad-gyro|kbm>]\n"
@@ -244,7 +246,7 @@ void EnsureSmg2PerformanceIni(const fs::path& user_directory) {
     } else {
       if (!content.empty() && content.back() != '\n')
         content.push_back('\n');
-      content += "[Core]\nCPUThread = True\nFastDiscSpeed = True\n";
+      content += "[Core]\nCPUThread = True\nFastDiscSpeed = False\n";
     }
     std::ofstream out(dolphin_ini, std::ios::trunc);
     if (out)
@@ -272,6 +274,11 @@ int RunMain(int argc, char** argv) {
   std::optional<smg2::controls::Preset> requested_preset;
   std::optional<bool> requested_costar;
   std::optional<int> requested_volume;
+  std::optional<std::string> requested_aspect;
+  std::optional<bool> requested_vsync;
+  std::optional<int> requested_anisotropy;
+  std::optional<int> requested_msaa;
+  std::optional<bool> requested_show_fps;
   std::optional<int> requested_autosave_minutes;
   std::optional<int> requested_autosave_seconds;
   std::optional<int> requested_autosave_slots;
@@ -351,7 +358,48 @@ int RunMain(int argc, char** argv) {
         return 2;
       }
       requested_volume = vol;
-    } else if (arg == "--autosave") {
+    } else if (arg == "--aspect") {
+      const char* v = value("--aspect");
+      const auto parsed = smg2::features::ParseAspectRatio(v);
+      if (!parsed) {
+        std::cerr << "invalid --aspect '" << v
+                  << "' (use auto, 16:9, 4:3, 21:9, 32:9, or stretch)\n";
+        return 2;
+      }
+      requested_aspect = *parsed;
+    } else if (arg == "--vsync")
+      requested_vsync = true;
+    else if (arg == "--no-vsync")
+      requested_vsync = false;
+    else if (arg == "--anisotropy") {
+      const std::string af_value = value("--anisotropy");
+      int af = -1;
+      const auto parsed =
+          std::from_chars(af_value.data(), af_value.data() + af_value.size(), af);
+      if (parsed.ec != std::errc{} ||
+          parsed.ptr != af_value.data() + af_value.size() ||
+          !smg2::features::IsValidAnisotropy(af)) {
+        std::cerr << "--anisotropy must be one of 1, 2, 4, 8, or 16\n";
+        return 2;
+      }
+      requested_anisotropy = af;
+    } else if (arg == "--msaa") {
+      const std::string msaa_value = value("--msaa");
+      int msaa = -1;
+      const auto parsed = std::from_chars(
+          msaa_value.data(), msaa_value.data() + msaa_value.size(), msaa);
+      if (parsed.ec != std::errc{} ||
+          parsed.ptr != msaa_value.data() + msaa_value.size() ||
+          !smg2::features::IsValidMsaa(msaa)) {
+        std::cerr << "--msaa must be one of 1, 2, 4, or 8\n";
+        return 2;
+      }
+      requested_msaa = msaa;
+    } else if (arg == "--show-fps")
+      requested_show_fps = true;
+    else if (arg == "--no-show-fps")
+      requested_show_fps = false;
+    else if (arg == "--autosave") {
       const std::string min_value = value("--autosave");
       int mins = -1;
       const auto parsed = std::from_chars(
@@ -591,6 +639,17 @@ int RunMain(int argc, char** argv) {
   const bool initial_muted = config.audio.mute;
   const int effective_volume =
       requested_volume.value_or(smg2_settings.audio_volume);
+  smg2::features::Smg2Settings effective_settings = smg2_settings;
+  if (requested_aspect)
+    effective_settings.aspect_ratio = *requested_aspect;
+  if (requested_vsync)
+    effective_settings.vsync = *requested_vsync;
+  if (requested_anisotropy)
+    effective_settings.anisotropy = *requested_anisotropy;
+  if (requested_msaa)
+    effective_settings.msaa = *requested_msaa;
+  if (requested_show_fps)
+    effective_settings.show_fps = *requested_show_fps;
 
   int effective_autosave_seconds = 0;
   const bool explicit_autosave_interval =
@@ -626,6 +685,16 @@ int RunMain(int argc, char** argv) {
   }
   std::cout << "audio backend: " << created.runtime->GetConfig().audio.backend
             << '\n'
+            << std::flush;
+
+  smg2::features::ApplyDisplayAndPacingSettings(effective_settings, headless);
+  std::cout << "display: aspect=" << effective_settings.aspect_ratio
+            << " vsync=" << (!headless && effective_settings.vsync ? "on" : "off")
+            << " af=" << effective_settings.anisotropy << "x"
+            << " msaa=" << (headless ? 1 : effective_settings.msaa) << "x"
+            << " show_fps="
+            << (!headless && effective_settings.show_fps ? "on" : "off")
+            << " pacing=59.94Hz\n"
             << std::flush;
 
   smg2::features::VolumeController::ApplyAudioVolume(effective_volume,

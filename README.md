@@ -115,6 +115,13 @@ SMG2 Recompiled supports flexible control schemes via `--controls <preset>` or t
   - `F9`: Quick-Load from `StateSaves/quicksave.sav`
 - **Achievements Note:** Built-in Wii NAND saving, automatic `SaveBackups/GameData_*.bin` snapshots, and pressing `F5` do **not** affect Hardcore achievements. Loading any savestate (`--resume-autosave`, `Autosave/resume_on_start=true`, or `F9` quick-load) switches RecompAchievements into **Casual Mode** for that session.
 
+## Display, Widescreen, 4K–8K & 60 Hz Pacing
+
+- **Resolution (`1x` Native up to `12x` 8K):** Choose `640x528`, `1280x720`, `1920x1080`, `2560x1440`, `4K (3840x2160)`, `5K (5120x2880)`, or `8K (7680x4320)` in RecompLauncher (`config.ini`).
+- **Aspect Ratio & Widescreen (`--aspect`):** Supports native `auto` (`16:9`), `16:9`, `4:3`, `21:9` Ultrawide, `32:9` Super Ultrawide (via Dolphin's Widescreen Hack + custom aspect ratio), and `stretch` (`smg2.ini` `[Display] aspect_ratio`).
+- **VSync, Anisotropic Filtering, MSAA & FPS Overlay:** Configurable in RecompLauncher (**Display**) or via `--vsync`/`--no-vsync`, `--anisotropy <1|2|4|8|16>`, `--msaa <1|2|4|8>`, and `--show-fps`/`--no-show-fps`.
+- **Rock-Solid 59.94 Hz Physics Pacing:** Super Mario Galaxy 2's game logic, gravity, and animations run at a fixed 60 Hz tick (`1 tick = 1 frame`). The runner and `SB4E01.ini` lock `EmulationSpeed = 1.0`, `PrecisionFrameTiming = True`, `SyncOnSkipIdle = True`, `FastDiscSpeed = False`, `ImmediateXFBEnable = False`, and `AudioPreservePitch = True` so gameplay and music never speed up or micro-stutter.
+
 ## Multiplayer & Co-Star Mode
 
 ### Local 2-Player Co-Star Luma
@@ -164,7 +171,7 @@ config/GameSettings/SB4E01.ini   Super Mario Galaxy 2 runtime & GX/EFB settings
 lib/ModernGekko/                 Submodule: ModernGekko runtime + RecompCore + DolRecomp
 lib/RecompAchievements/          Submodule: Recomp Achievements SDK (Wii MEM1 + MEM2)
 tools/smg2_controls.hpp          Wii Remote + Nunchuk & Co-Star Luma control presets
-tools/smg2_features.hpp          Audio volume controller, smg2.ini settings, & rolling autosave
+tools/smg2_features.hpp          Audio volume, Display/pacing settings, & save backups/autosave
 tools/smg2_prepare.cpp           Headless Wii disc extractor & RecompLauncher setup helper
 tools/smg2_run.cpp               Native runner (presets, Co-Star, Netplay, Achievements)
 tools/smg2_netplay.cpp           2-Player Co-Star Luma Direct-IP UDP Netplay lobby
