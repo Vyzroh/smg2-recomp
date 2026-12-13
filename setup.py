@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""One-command setup for Super Mario Galaxy 2 Recompiled (SB4E01).
+"""One-command setup for Super Mario Galaxy 2 Recompiled (SB4E01 / SB4P01 / SB4J01).
 
 Builds the ModernGekko runtime + DolRecomp static recompiler, extracts your
 legally dumped Super Mario Galaxy 2 Wii disc image (.iso, .rvz, .wbfs, .gcz,
 .wia), detects the Revolution SDK OSThread::SelectThread idle loop address,
 recompiles sys/main.dol (Broadway PowerPC -> C -> Clang -O3) into
-gSB4E01_recomp.dll/.so/.dylib, and stages a portable folder in dist/SMG2Recomp/.
+g<DISC_ID>_recomp.dll/.so/.dylib, and stages a portable folder in dist/SMG2Recomp/.
 
 No game files are included in or downloaded by this repository.
 
@@ -34,9 +34,14 @@ BUILD_MOD = REPO_ROOT / "build" / "mod"
 WORK_DATA = REPO_ROOT / "work" / "setup_data"
 WORK_GAME = REPO_ROOT / "work" / "game"
 DIST_DIR = REPO_ROOT / "dist" / "SMG2Recomp"
-GAME_INI_TEMPLATE = REPO_ROOT / "config" / "GameSettings" / "SB4E01.ini"
+GAME_SETTINGS_DIR = REPO_ROOT / "config" / "GameSettings"
 
-SUPPORTED_DISC_IDS = {"SB4E01"}
+SUPPORTED_DISC_IDS = {"SB4E01", "SB4P01", "SB4J01"}
+
+
+def game_ini_template(disc_id: str) -> Path:
+    cand = GAME_SETTINGS_DIR / f"{disc_id}.ini"
+    return cand if cand.is_file() else (GAME_SETTINGS_DIR / "SB4E01.ini")
 
 
 def step(msg: str) -> None:
@@ -200,10 +205,10 @@ def detect_idle_pc(main_dol: Path) -> int | None:
     return loops[0][2]
 
 
-def write_game_ini(idle_pc: int | None) -> Path:
-    out_ini = REPO_ROOT / "build" / "SB4E01.ini"
+def write_game_ini(disc_id: str, idle_pc: int | None) -> Path:
+    out_ini = REPO_ROOT / "build" / f"{disc_id}.ini"
     out_ini.parent.mkdir(parents=True, exist_ok=True)
-    text = GAME_INI_TEMPLATE.read_text(encoding="utf-8")
+    text = game_ini_template(disc_id).read_text(encoding="utf-8")
     if idle_pc is not None:
         text = re.sub(
             r"StaticRecompIdlePC\s*=\s*0x[0-9A-Fa-f]+",
@@ -216,7 +221,7 @@ def write_game_ini(idle_pc: int | None) -> Path:
 
 def build_runtime(game_ini_override: Path | None = None) -> None:
     step("Building ModernGekko runtime, DolRecomp, SMG2RecompRunner & SMG2RecompPrepare")
-    ini_path = game_ini_override or GAME_INI_TEMPLATE
+    ini_path = game_ini_override or (GAME_SETTINGS_DIR / "SB4E01.ini")
     cfg_cmd = [
         "cmake",
         "-S",
@@ -276,7 +281,9 @@ def verify_extracted_game(game_dir: Path) -> tuple[str, str, int | None]:
     disc_id = hdr[0:6].decode("ascii", errors="replace")
     title = hdr[0x20:0x60].split(b"\x00")[0].decode("ascii", errors="replace")
     if disc_id not in SUPPORTED_DISC_IDS:
-        raise RuntimeError(f"Unsupported Disc ID '{disc_id}' (expected SB4E01).")
+        raise RuntimeError(
+            f"Unsupported Disc ID '{disc_id}' (expected one of {', '.join(sorted(SUPPORTED_DISC_IDS))})."
+        )
     dol_sha = hashlib.sha256(main_dol.read_bytes()).hexdigest()
     idle_pc = detect_idle_pc(main_dol)
     print(f"  Disc ID          : {disc_id} ({title})")
@@ -289,8 +296,8 @@ def verify_extracted_game(game_dir: Path) -> tuple[str, str, int | None]:
     return disc_id, dol_sha, idle_pc
 
 
-def recompile_game_module(game_dir: Path, toolchain: str, opt_level: int) -> Path:
-    step(f"Statically recompiling Super Mario Galaxy 2 (Broadway -> C -> {toolchain} -O{opt_level})")
+def recompile_game_module(game_dir: Path, disc_id: str, toolchain: str, opt_level: int) -> Path:
+    step(f"Statically recompiling Super Mario Galaxy 2 ({disc_id}: Broadway -> C -> {toolchain} -O{opt_level})")
     exe = ".exe" if platform.system() == "Windows" else ""
     port = BUILD_MG / f"moderngekko-port{exe}"
     BUILD_MOD.mkdir(parents=True, exist_ok=True)
@@ -310,17 +317,18 @@ def recompile_game_module(game_dir: Path, toolchain: str, opt_level: int) -> Pat
     run_in_build_env([cmd])
 
     suffix = ".dll" if platform.system() == "Windows" else (".dylib" if platform.system() == "Darwin" else ".so")
-    mod = BUILD_MOD / f"gSB4E01_recomp{suffix}"
+    mod_name = f"g{disc_id}_recomp{suffix}"
+    mod = BUILD_MOD / mod_name
     if not mod.is_file():
-        found = list(BUILD_MOD.rglob(f"gSB4E01_recomp{suffix}"))
+        found = list(BUILD_MOD.rglob(mod_name))
         if not found:
-            raise RuntimeError(f"Recompilation succeeded but gSB4E01_recomp{suffix} was not found under {BUILD_MOD}")
+            raise RuntimeError(f"Recompilation succeeded but {mod_name} was not found under {BUILD_MOD}")
         mod = found[0]
     print(f"  Module built     : {mod} ({mod.stat().st_size:,} bytes)")
     return mod
 
 
-def stage_portable_dist(game_dir: Path, module_path: Path, game_ini: Path) -> None:
+def stage_portable_dist(game_dir: Path, disc_id: str, module_path: Path, game_ini: Path) -> None:
     step(f"Staging portable Super Mario Galaxy 2 PC port -> {DIST_DIR}")
     exe = ".exe" if platform.system() == "Windows" else ""
     DIST_DIR.mkdir(parents=True, exist_ok=True)
@@ -339,7 +347,10 @@ def stage_portable_dist(game_dir: Path, module_path: Path, game_ini: Path) -> No
     if sys_dst.exists():
         shutil.rmtree(sys_dst)
     shutil.copytree(BUILD_MG / "Sys", sys_dst)
-    shutil.copy2(game_ini, sys_dst / "GameSettings" / "SB4E01.ini")
+    (sys_dst / "GameSettings").mkdir(parents=True, exist_ok=True)
+    for ini in sorted(GAME_SETTINGS_DIR.glob("SB4*.ini")):
+        shutil.copy2(ini, sys_dst / "GameSettings" / ini.name)
+    shutil.copy2(game_ini, sys_dst / "GameSettings" / f"{disc_id}.ini")
 
     for extra in ("recomplauncher.json", "LICENSE"):
         p = REPO_ROOT / extra
@@ -352,8 +363,8 @@ def stage_portable_dist(game_dir: Path, module_path: Path, game_ini: Path) -> No
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Build & stage Super Mario Galaxy 2 Recompiled (SB4E01).")
-    ap.add_argument("--disc", type=Path, help="Path to your Super Mario Galaxy 2 USA .iso/.rvz/.wbfs")
+    ap = argparse.ArgumentParser(description="Build & stage Super Mario Galaxy 2 Recompiled (USA / Europe / Japan).")
+    ap.add_argument("--disc", type=Path, help="Path to your Super Mario Galaxy 2 (USA/Europe/Japan) .iso/.rvz/.wbfs")
     ap.add_argument("--game-dir", type=Path, default=WORK_GAME, help="Extracted game directory (default: work/game)")
     ap.add_argument("--skip-extract", action="store_true", help="Use an already-extracted --game-dir")
     ap.add_argument("--skip-runtime", action="store_true", help="Skip rebuilding ModernGekko if already built")
@@ -380,12 +391,15 @@ def main() -> int:
             raise RuntimeError("No disc image specified or found. Pass --disc <path/to/smg2.iso|rvz>.")
         extract_disc_with_prepare(disc, game_dir)
 
-    _, _, idle_pc = verify_extracted_game(game_dir)
-    game_ini = write_game_ini(idle_pc)
-    shutil.copy2(game_ini, BUILD_MG / "Sys" / "GameSettings" / "SB4E01.ini")
+    disc_id, _, idle_pc = verify_extracted_game(game_dir)
+    game_ini = write_game_ini(disc_id, idle_pc)
+    (BUILD_MG / "Sys" / "GameSettings").mkdir(parents=True, exist_ok=True)
+    for ini in sorted(GAME_SETTINGS_DIR.glob("SB4*.ini")):
+        shutil.copy2(ini, BUILD_MG / "Sys" / "GameSettings" / ini.name)
+    shutil.copy2(game_ini, BUILD_MG / "Sys" / "GameSettings" / f"{disc_id}.ini")
 
-    mod_path = recompile_game_module(game_dir, toolchain, args.opt_level)
-    stage_portable_dist(game_dir, mod_path, game_ini)
+    mod_path = recompile_game_module(game_dir, disc_id, toolchain, args.opt_level)
+    stage_portable_dist(game_dir, disc_id, mod_path, game_ini)
 
     print("\nAll done! Run `python play.py` to launch Super Mario Galaxy 2 Recompiled.")
     return 0

@@ -1,0 +1,201 @@
+name: Release Builds
+
+# Heavy C++ builds run ONLY on version tags (v*) or manual workflow_dispatch —
+# never wasting free-tier Linux/macOS Actions minutes on ordinary commits.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version label (e.g. 0.1.0)'
+        required: false
+        default: '0.1.0'
+        type: string
+      build_linux:
+        description: 'Build Linux x64 release archive'
+        required: false
+        default: true
+        type: boolean
+      build_macos:
+        description: 'Build macOS arm64 (Apple Silicon) release archive'
+        required: false
+        default: true
+        type: boolean
+      build_windows:
+        description: 'Build Windows x64 release archive'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build & Package (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    if: >-
+      github.event_name == 'push' ||
+      inputs.build_linux == true || inputs.build_linux == 'true' ||
+      inputs.build_macos == true || inputs.build_macos == 'true' ||
+      inputs.build_windows == true || inputs.build_windows == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux, macos, windows]
+        include:
+          - platform: linux
+            label: Linux x64
+            os: ubuntu-latest
+            artifact: SMG2Recomp-Linux-x64
+          - platform: macos
+            label: macOS arm64
+            os: macos-14
+            artifact: SMG2Recomp-macOS-arm64
+          - platform: windows
+            label: Windows x64
+            os: windows-latest
+            artifact: SMG2Recomp-Windows-x64
+        exclude:
+          - platform: ${{ (github.event_name == 'workflow_dispatch' && (inputs.build_linux == false || inputs.build_linux == 'false')) && 'linux' || 'none' }}
+          - platform: ${{ (github.event_name == 'workflow_dispatch' && (inputs.build_macos == false || inputs.build_macos == 'false')) && 'macos' || 'none' }}
+          - platform: ${{ (github.event_name == 'workflow_dispatch' && (inputs.build_windows == false || inputs.build_windows == 'false')) && 'windows' || 'none' }}
+
+    steps:
+      - name: Checkout repository & submodules (shallow)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ninja-build build-essential pkg-config \
+            libevdev-dev libudev-dev libgtk-3-dev libsystemd-dev \
+            libbluetooth-dev libasound2-dev libpulse-dev libgl1-mesa-dev \
+            libxrandr-dev libxi-dev libwayland-dev wayland-protocols libxkbcommon-dev \
+            python3-jsonschema
+
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+          PIP_BREAK_SYSTEM_PACKAGES: '1'
+        run: |
+          command -v ninja >/dev/null 2>&1 || brew install ninja
+          python3 -m pip install --quiet --disable-pip-version-check jsonschema
+
+      - name: Configure MSVC developer environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Windows dependencies
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          command -v ninja >/dev/null 2>&1 || choco install ninja --no-progress -y
+          PY_BIN=$(command -v python3 >/dev/null 2>&1 && python3 -c "import sys" >/dev/null 2>&1 && echo python3 || echo python)
+          "$PY_BIN" -m pip install --quiet --disable-pip-version-check jsonschema
+
+      - name: Set up sccache compiler cache
+        uses: hendrikmuhs/ccache-action@v1
+        with:
+          key: ${{ matrix.os }}-${{ hashFiles('.gitmodules', 'CMakeLists.txt') }}
+          variant: sccache
+          max-size: 2G
+
+      - name: Configure CMake (Ninja Release)
+        shell: bash
+        run: |
+          EXTRA_FLAGS=()
+          if [ "${RUNNER_OS}" = "macOS" ]; then
+            EXTRA_FLAGS+=(
+              -DCMAKE_OBJC_COMPILER_LAUNCHER=sccache
+              -DCMAKE_OBJCXX_COMPILER_LAUNCHER=sccache
+              -DUSE_BUNDLED_MOLTENVK=OFF
+            )
+          fi
+          cmake -B build/mg -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF \
+            -DENABLE_AUTOUPDATE=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
+            "${EXTRA_FLAGS[@]}"
+
+      - name: Build release targets only
+        shell: bash
+        run: |
+          cmake --build build/mg --target \
+            moderngekko-launcher \
+            smg2-runner \
+            smg2-prepare \
+            dolrecomp
+
+      - name: Show sccache hit statistics
+        shell: bash
+        run: sccache --show-stats
+
+      - name: Package & audit zero-game-data release archive
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="${INPUT_VERSION:-0.1.0}"
+            VERSION="${VERSION#v}"
+          fi
+          PY_BIN=$(command -v python3 >/dev/null 2>&1 && python3 -c "import sys" >/dev/null 2>&1 && echo python3 || echo python)
+          "$PY_BIN" tools/package_release.py --version "${VERSION}"
+
+      - name: Upload release archive artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/SMG2Recomp-*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download all platform release archives
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        working-directory: release-assets
+        run: |
+          ls -lh SMG2Recomp-*
+          sha256sum SMG2Recomp-* | tee SHA256SUMS.txt
+
+      - name: Attach archives & checksums to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-assets/SMG2Recomp-*
+            release-assets/SHA256SUMS.txt
+          generate_release_notes: true
+          fail_on_unmatched_files: true

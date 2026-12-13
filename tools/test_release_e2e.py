@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import os
 import shutil
 import subprocess
@@ -13,6 +14,21 @@ import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+
+
+SUPPORTED_IDLE_PCS = {
+    "SB4E01": "0x805BCCB0",
+    "SB4P01": "0x805BCCB0",
+    "SB4J01": "0x805BCCB0",
+}
+
+
+def _exe_name(stem: str) -> str:
+    return f"{stem}.exe" if os.name == "nt" else stem
+
+
+def _is_forbidden_recomp_module(path_str: str) -> bool:
+    return fnmatch.fnmatch(Path(path_str).name.lower(), "gsb4*01_recomp.*")
 
 
 @dataclass
@@ -86,7 +102,7 @@ def check_release_layout(
             names = zf.namelist()
             bad = [
                 n for n in names
-                if "gSB4E01_recomp" in n
+                if _is_forbidden_recomp_module(n)
                 or n.lower().endswith((".iso", ".rvz", ".wbfs", ".gcz", ".wia"))
                 or n.endswith(("Game/sys/main.dol", "Game/sys/boot.bin"))
             ]
@@ -98,22 +114,24 @@ def check_release_layout(
         if not dir_path.is_dir():
             return CheckResult("1. Release layout", False, f"Dir not found: {dir_path}"), None
         release_dir = dir_path
-        bad_local = list(release_dir.rglob("gSB4E01_recomp.*"))
+        bad_local = [p for p in release_dir.rglob("*") if p.is_file() and _is_forbidden_recomp_module(p.name)]
         if bad_local:
             return CheckResult("1. Release layout", False, f"Forbidden files in dir: {bad_local[:5]}"), None
 
     if not (release_dir / "recomplauncher.json").is_file():
         return CheckResult("1. Release layout", False, "Missing top-level recomplauncher.json"), None
-    if not (release_dir / "SMG2RecompPrepare.exe").is_file():
-        return CheckResult("1. Release layout", False, "Missing SMG2RecompPrepare.exe"), None
-    if not (release_dir / "SMG2RecompRunner.exe").is_file():
-        return CheckResult("1. Release layout", False, "Missing SMG2RecompRunner.exe"), None
+    prep_name = _exe_name("SMG2RecompPrepare")
+    runner_name = _exe_name("SMG2RecompRunner")
+    if not (release_dir / prep_name).is_file():
+        return CheckResult("1. Release layout", False, f"Missing {prep_name}"), None
+    if not (release_dir / runner_name).is_file():
+        return CheckResult("1. Release layout", False, f"Missing {runner_name}"), None
 
     return CheckResult("1. Release layout", True, str(release_dir)), release_dir
 
 
 def check_prepare(release_dir: Path, game_input: Path, data_dir: Path) -> CheckResult:
-    exe = release_dir / "SMG2RecompPrepare.exe"
+    exe = release_dir / _exe_name("SMG2RecompPrepare")
     cmd = [
         str(exe),
         "--data", str(data_dir),
@@ -131,12 +149,21 @@ def check_prepare(release_dir: Path, game_input: Path, data_dir: Path) -> CheckR
     if not main_dol.is_file() or not boot_bin.is_file():
         return CheckResult("2. Prepare", False, "Missing Game/sys/main.dol or boot.bin")
 
-    ini_path = data_dir / "GameSettings" / "SB4E01.ini"
+    disc_id = boot_bin.read_bytes()[:6].decode("ascii", errors="replace")
+    if disc_id not in SUPPORTED_IDLE_PCS:
+        return CheckResult("2. Prepare", False, f"Unsupported Disc ID in sys/boot.bin: '{disc_id}'")
+
+    ini_path = data_dir / "GameSettings" / f"{disc_id}.ini"
     if not ini_path.is_file():
-        return CheckResult("2. Prepare", False, "Missing GameSettings/SB4E01.ini")
+        return CheckResult("2. Prepare", False, f"Missing GameSettings/{disc_id}.ini")
     ini_text = ini_path.read_text(encoding="utf-8", errors="replace")
-    if "StaticRecompIdlePC = 0x805BCCB0" not in ini_text:
-        return CheckResult("2. Prepare", False, "Missing StaticRecompIdlePC = 0x805BCCB0 in SB4E01.ini")
+    expected_idle_pc = SUPPORTED_IDLE_PCS[disc_id]
+    if f"StaticRecompIdlePC = {expected_idle_pc}" not in ini_text:
+        return CheckResult(
+            "2. Prepare",
+            False,
+            f"Missing StaticRecompIdlePC = {expected_idle_pc} in {disc_id}.ini",
+        )
 
     wii_ini = data_dir / "Config" / "WiimoteNew.ini"
     if not wii_ini.is_file():
@@ -145,11 +172,11 @@ def check_prepare(release_dir: Path, game_input: Path, data_dir: Path) -> CheckR
     if "Extension = Nunchuk" not in wii_text or "Options/Sideways Wiimote = False" not in wii_text:
         return CheckResult("2. Prepare", False, "WiimoteNew.ini missing Nunchuk / Sideways Wiimote = False")
 
-    return CheckResult("2. Prepare", True, "Extracted & configured SB4E01")
+    return CheckResult("2. Prepare", True, f"Extracted & configured {disc_id}")
 
 
 def check_prepare_idempotent(release_dir: Path, data_dir: Path) -> CheckResult:
-    exe = release_dir / "SMG2RecompPrepare.exe"
+    exe = release_dir / _exe_name("SMG2RecompPrepare")
     cmd = [str(exe), "--data", str(data_dir), "--skip-recomp"]
     res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     if res.returncode != 0:
@@ -165,7 +192,7 @@ def check_control_presets(
     work_dir: Path,
     timeout_s: float,
 ) -> CheckResult:
-    runner = release_dir / "SMG2RecompRunner.exe"
+    runner = release_dir / _exe_name("SMG2RecompRunner")
     presets = ["kbm", "gamepad-stick", "gamepad-gyro"]
     for preset in presets:
         auto_dir = work_dir / f"auto_{preset}"
@@ -207,7 +234,7 @@ def check_netplay_loopback(
     work_dir: Path,
     timeout_s: float,
 ) -> CheckResult:
-    runner = release_dir / "SMG2RecompRunner.exe"
+    runner = release_dir / _exe_name("SMG2RecompRunner")
     host_auto = work_dir / "auto_netplay_host"
     guest_auto = work_dir / "auto_netplay_guest"
     host_data = work_dir / "data_netplay_host"
@@ -311,7 +338,7 @@ def check_achievements(
     work_dir: Path,
     timeout_s: float,
 ) -> CheckResult:
-    runner = release_dir / "SMG2RecompRunner.exe"
+    runner = release_dir / _exe_name("SMG2RecompRunner")
     auto_dir = work_dir / "auto_ach"
     auto_dir.mkdir(parents=True, exist_ok=True)
     ach_log = work_dir / "ach.log"
@@ -356,8 +383,8 @@ def main() -> int:
     src_group.add_argument("--dir", type=Path, help="Path to unpacked release directory")
 
     game_group = parser.add_mutually_exclusive_group(required=True)
-    game_group.add_argument("--disc", type=Path, help="Path to SB4E01 disc image (.iso/.rvz/.wbfs)")
-    game_group.add_argument("--game-dir", type=Path, help="Path to extracted SB4E01 folder")
+    game_group.add_argument("--disc", type=Path, help="Path to SB4E01/SB4P01/SB4J01 disc image (.iso/.rvz/.wbfs)")
+    game_group.add_argument("--game-dir", type=Path, help="Path to extracted SB4E01/SB4P01/SB4J01 folder")
 
     parser.add_argument("--keep-temp", action="store_true", help="Keep temporary working directory")
     parser.add_argument("--timeout", type=float, default=35.0, help="Timeout per runner step (seconds)")

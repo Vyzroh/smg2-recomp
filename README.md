@@ -1,16 +1,16 @@
-# Super Mario Galaxy 2 Recompiled (`SB4E01`)
+# Super Mario Galaxy 2 Recompiled (`SB4E01` / `SB4P01` / `SB4J01`)
 
-A static recompilation project that builds a native PC port of **Super Mario Galaxy 2 (USA / `SB4E01`, Rev 0)** using [DolRecomp](https://github.com/ExpansionPak/DolRecomp) and [ModernGekko](https://github.com/ExpansionPak/ModernGekko).
+A static recompilation project that builds a native PC port of **Super Mario Galaxy 2** (**USA `SB4E01`**, **Europe `SB4P01`**, and **Japan `SB4J01`**, Rev 0) using [DolRecomp](https://github.com/ExpansionPak/DolRecomp) and [ModernGekko](https://github.com/ExpansionPak/ModernGekko).
 
 > **Legal / No Game Files Notice**
-> This repository contains **zero Nintendo game files, disc images, executables, assets, or generated game code**. You must supply your own legally dumped copy of *Super Mario Galaxy 2* (USA, `SB4E01`, `.iso`, `.rvz`, `.wbfs`, `.gcz`, `.wia`, or extracted folder). All extraction and static recompilation happen locally on your machine.
+> This repository contains **zero Nintendo game files, disc images, executables, assets, or generated game code**. You must supply your own legally dumped copy of *Super Mario Galaxy 2* (USA `SB4E01`, Europe `SB4P01`, or Japan `SB4J01`, `.iso`, `.rvz`, `.wbfs`, `.gcz`, `.wia`, or extracted folder). All extraction and static recompilation happen locally on your machine.
 
 ## How It Works
 
 1. `SMG2RecompPrepare` (native C++ using Dolphin's `DiscIO`) decrypts and extracts your local *Super Mario Galaxy 2* Wii disc (`.iso`, `.rvz`, `.wbfs`, `.gcz`, `.wia`) into `work/game/` (`sys/` + `files/`, gitignored).
-2. `tools/find_idle_loops.py` locates your disc's `OSThread::SelectThread` idle spin loop (`0x805BCCB0`) and configures `StaticRecompIdlePC` in `SB4E01.ini` so the game idles cleanly without pegging CPU cores at 60 Hz.
-3. **DolRecomp** translates all `1,637,736` PowerPC Broadway instructions in `sys/main.dol` (`text[0]` 2,504 + `text[1]` 1,635,232) into split C chunks (`401` chunks, `0` unknown instructions).
-4. **Clang (`-O3` + ThinLTO)** compiles the generated C into a native shared library (`gSB4E01_recomp.dll` / `.so` / `.dylib`). Note: Unlike many Wii titles, Super Mario Galaxy 2 has **zero `.rel` overlays** (`0` `.rel` files; **100% of game code lives in `main.dol`** and runs natively in x86-64!).
+2. `tools/find_idle_loops.py` locates your disc's `OSThread::SelectThread` idle spin loop (`0x805BCCB0` on USA/Europe/Japan Rev 0) and configures `StaticRecompIdlePC` in `<DISC_ID>.ini` so the game idles cleanly without pegging CPU cores at 60 Hz.
+3. **DolRecomp** translates all PowerPC Broadway instructions in `sys/main.dol` (e.g. `1,637,736` instructions on `SB4E01`) into split C chunks (`0` unknown instructions).
+4. **Clang (`-O3` + ThinLTO)** compiles the generated C into a native shared library (`g<DISC_ID>_recomp.dll` / `.so` / `.dylib`). Note: Unlike many Wii titles, Super Mario Galaxy 2 has **zero `.rel` overlays** (`0` `.rel` files across USA, Europe, and Japan; **100% of game code lives in `main.dol`** and runs natively!).
 5. **ModernGekko** (RecompCore / Dolphin-derived runtime) loads `gSB4E01_recomp`, runs `main.dol` natively, and provides Vulkan/OpenGL/D3D11 graphics, Cubeb audio, SDL3 gamepad support, save states, native motion controls, and netplay.
 
 ## Prerequisites
@@ -24,7 +24,7 @@ A static recompilation project that builds a native PC port of **Super Mario Gal
     ```powershell
     scoop install cmake ninja llvm
     ```
-- Your own dumped **Super Mario Galaxy 2 (USA)** Wii disc image (`.iso`, `.rvz`, `.wbfs`, `.gcz`, `.wia`) or extracted folder.
+- Your own dumped **Super Mario Galaxy 2 (USA / Europe / Japan)** Wii disc image (`.iso`, `.rvz`, `.wbfs`, `.gcz`, `.wia`) or extracted folder.
 
 ### Linux / macOS
 - **CMake**, **Ninja**, **Clang**, **Python 3.10+**, and the platform dependencies documented in [ModernGekko-Template](https://github.com/ExpansionPak/ModernGekko-Template#dependencies).
@@ -38,11 +38,11 @@ A static recompilation project that builds a native PC port of **Super Mario Gal
    ```
    *(If you cloned without `--recurse-submodules`, `setup.py` will initialize them automatically.)*
 
-2. Run the one-command setup with your own Super Mario Galaxy 2 disc image:
+2. Run the one-command setup with your own Super Mario Galaxy 2 disc image (USA, Europe, or Japan):
    ```bash
-   python setup.py --disc "path/to/Super Mario Galaxy 2 (USA).iso"
+   python setup.py --disc "path/to/Super Mario Galaxy 2.iso"
    ```
-   This builds the runtime and recompiler, extracts your disc locally into `work/game/`, recompiles `main.dol` into `gSB4E01_recomp.dll`, and stages a self-contained portable folder in `dist/SMG2Recomp/`.
+   This builds the runtime and recompiler, extracts your disc locally into `work/game/`, recompiles `main.dol` into `g<DISC_ID>_recomp.dll` (or `.so` / `.dylib`), and stages a self-contained portable folder in `dist/SMG2Recomp/`.
 
 3. Play:
    ```bash
@@ -94,7 +94,7 @@ SMG2 Recompiled supports flexible control schemes via `--controls <preset>` or t
 
 ### Autosave & Quick-Save
 - **Built-in Wii NAND Saving + Automatic Backups (Default):**
-  - Super Mario Galaxy 2 automatically saves to Wii NAND (`Wii/title/00010000/53423445/data/GameData.bin`) after collecting Power Stars, Grand Stars, and major milestones (or via Pause → Save & Quit on Starship Mario).
+  - Super Mario Galaxy 2 automatically saves to Wii NAND (`Wii/title/00010000/<title-id-hex>/data/GameData.bin`, where `<title-id-hex>` is `53423445` for USA, `53423450` for Europe, or `5342344a` for Japan) after collecting Power Stars, Grand Stars, and major milestones (or via Pause → Save & Quit on Starship Mario).
   - By default (`[Autosave] native_backup_enabled = true`, `native_backup_slots = 5` in `smg2.ini`), the runner watches `GameData.bin` and automatically creates rolling backups (`SaveBackups/GameData_1.bin..GameData_5.bin`) whenever the game saves, showing an OSD toast.
   - Native Wii NAND saves and backups **preserve Hardcore Recomp Achievements**.
 - **Optional Savestate Autosave & Quick-Save:**
@@ -120,7 +120,7 @@ SMG2 Recompiled supports flexible control schemes via `--controls <preset>` or t
 - **Resolution (`1x` Native up to `12x` 8K):** Choose `640x528`, `1280x720`, `1920x1080`, `2560x1440`, `4K (3840x2160)`, `5K (5120x2880)`, or `8K (7680x4320)` in RecompLauncher (`config.ini`).
 - **Aspect Ratio & Widescreen (`--aspect`):** Supports native `auto` (`16:9`), `16:9`, `4:3`, `21:9` Ultrawide, `32:9` Super Ultrawide (via Dolphin's Widescreen Hack + custom aspect ratio), and `stretch` (`smg2.ini` `[Display] aspect_ratio`).
 - **VSync, Anisotropic Filtering, MSAA & FPS Overlay:** Configurable in RecompLauncher (**Display**) or via `--vsync`/`--no-vsync`, `--anisotropy <1|2|4|8|16>`, `--msaa <1|2|4|8>`, and `--show-fps`/`--no-show-fps`.
-- **Rock-Solid 59.94 Hz Physics Pacing:** Super Mario Galaxy 2's game logic, gravity, and animations run at a fixed 60 Hz tick (`1 tick = 1 frame`). The runner and `SB4E01.ini` lock `EmulationSpeed = 1.0`, `PrecisionFrameTiming = True`, `SyncOnSkipIdle = True`, `FastDiscSpeed = False`, `ImmediateXFBEnable = False`, and `AudioPreservePitch = True` so gameplay and music never speed up or micro-stutter.
+- **Rock-Solid 59.94 Hz Physics Pacing:** Super Mario Galaxy 2's game logic, gravity, and animations run at a fixed 60 Hz tick (`1 tick = 1 frame`). The runner and `SB4E01.ini` / `SB4P01.ini` / `SB4J01.ini` lock `EmulationSpeed = 1.0`, `PrecisionFrameTiming = True`, `SyncOnSkipIdle = True`, `FastDiscSpeed = False`, `ImmediateXFBEnable = False`, and `AudioPreservePitch = True` so gameplay and music never speed up or micro-stutter.
 
 ## Multiplayer & Co-Star Mode
 
@@ -148,26 +148,32 @@ Play co-op online with friends over UDP lockstep Netplay with automatic save syn
 - **Recomp Achievements:** Built-in Wii MEM1 + MEM2 live RAM reader polling at 60 Hz for RecompLauncher achievements, Beaten/Mastered tracking, and leaderboards. Automatically acts as a safe no-op outside RecompLauncher.
 - **Portable Recomp SDK:** Release zips bundle `dolrecomp` and `recomp-sdk/` for full developer extensibility.
 
-## RecompLauncher Integration & Releases
+## RecompLauncher Integration, Releases & CI
 
 This project ships a schema-validated `recomplauncher.json` manifest and a headless setup helper (`SMG2RecompPrepare`) so players can install, configure, and play through [RecompLauncher](https://github.com/elripalda/RecompLauncher).
 
-To package a clean, zero-game-data GitHub Release zip:
+To package a clean, zero-game-data GitHub Release archive locally:
 ```bash
 python tools/package_release.py --version 0.1.0
 ```
-This validates `recomplauncher.json`, verifies zero copyrighted game files or compiled game modules are tracked, and outputs `dist/SMG2Recomp-v0.1.0-Windows-x64.zip`.
+This validates `recomplauncher.json`, verifies zero copyrighted game files or compiled game modules are included, bundles all `Sys/GameSettings/SB4*.ini` files, and outputs `dist/SMG2Recomp-v0.1.0-Windows-x64.zip` (or `.tar.xz` on Linux/macOS).
+
+### GitHub Actions CI
+- **`.github/workflows/ci-fast.yml`:** Runs on every `push` to `main` and `pull_request` on `ubuntu-latest` (`submodules: false`) to run `tools/verify_clean_repo.py`, validate `recomplauncher.json` against the official schema, and syntax-check Python scripts.
+- **`.github/workflows/release-builds.yml`:** Runs on `v*` version tags and manual `workflow_dispatch` triggers to build **Linux (`x64`)**, **macOS (`arm64`)**, and optional **Windows (`x64`)** release archives with Ninja + `sccache`, attach SHA-256 checksums, and publish GitHub Releases on version tags.
 
 ## Supported Discs
 
 | Region | Disc ID | Revision | Retail Size | Redump CRC-32 | `main.dol` SHA-256 | `StaticRecompIdlePC` |
 | --- | --- | --- | --- | --- | --- | --- |
 | USA | `SB4E01` | Rev 0 | `4,699,979,776` | `fbc19306` | `abea6b0c498c4af90b17cfa08d54a01781186f097bee3e0761dbfb4838cbc281` | `0x805BCCB0` |
+| Europe | `SB4P01` | Rev 0 | `4,699,979,776` | `04637269` | `90f5fc3441b316db685523d853cd70c14c2112cf87bb6277cc65aeaeb1ec7998` | `0x805BCCB0` |
+| Japan | `SB4J01` | Rev 0 | `4,699,979,776` | `fd072a5f` | `9101742ecd663d1b3ceab42c6950bc6828936464d780970421e3439dc00f5af8` | `0x805BCCB0` |
 
 ## Repository Layout
 
 ```text
-config/GameSettings/SB4E01.ini   Super Mario Galaxy 2 runtime & GX/EFB settings
+config/GameSettings/SB4*.ini     Super Mario Galaxy 2 (USA/EUR/JPN) runtime & GX/EFB settings
 lib/ModernGekko/                 Submodule: ModernGekko runtime + RecompCore + DolRecomp
 lib/RecompAchievements/          Submodule: Recomp Achievements SDK (Wii MEM1 + MEM2)
 tools/smg2_controls.hpp          Wii Remote + Nunchuk & Co-Star Luma control presets

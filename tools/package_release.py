@@ -2,13 +2,14 @@
 """Package a clean, zero-game-data RecompLauncher release archive for SMG2 Recomp.
 
 Produces:
-    dist/SMG2Recomp-v<version>-Windows-x64.zip  (on Windows)
-    dist/SMG2Recomp-v<version>-Linux-x64.tar.xz (on Linux)
+    dist/SMG2Recomp-v<version>-Windows-x64.zip   (on Windows)
+    dist/SMG2Recomp-v<version>-Linux-x64.tar.xz  (on Linux)
+    dist/SMG2Recomp-v<version>-macOS-arm64.tar.xz (on macOS)
 
 Every archive places `recomplauncher.json` at the top level alongside the
 portable binaries (`SMG2Recomp`, `SMG2RecompRunner`, `SMG2RecompPrepare`,
 `dolrecomp`, `recomp-sdk/`, `Sys/`). Strictly excludes any disc image, DOL/REL,
-extracted `Game/`, compiled game module (`gSB4E01_recomp.*`), or `recompdata/`.
+extracted `Game/`, compiled game module (`gSB4*01_recomp.*`), or `recompdata/`.
 
 Usage:
     python tools/package_release.py --version 0.1.0
@@ -16,6 +17,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import hashlib
 import json
 import platform
@@ -44,6 +46,12 @@ FORBIDDEN_NAMES = {
     "gsb4e01_recomp.dll",
     "gsb4e01_recomp.so",
     "gsb4e01_recomp.dylib",
+    "gsb4p01_recomp.dll",
+    "gsb4p01_recomp.so",
+    "gsb4p01_recomp.dylib",
+    "gsb4j01_recomp.dll",
+    "gsb4j01_recomp.so",
+    "gsb4j01_recomp.dylib",
 }
 
 
@@ -83,7 +91,7 @@ def audit_archive_entries(entries: list[str]) -> None:
             parts_lower and parts_lower[0] == "wii"
         ):
             raise RuntimeError(f"Forbidden directory in release archive: {entry}")
-        if p.name.lower() in FORBIDDEN_NAMES:
+        if p.name.lower() in FORBIDDEN_NAMES or fnmatch.fnmatch(p.name.lower(), "gsb4*01_recomp.*"):
             raise RuntimeError(f"Forbidden file in release archive: {entry}")
         if p.suffix.lower() in FORBIDDEN_EXTS:
             raise RuntimeError(f"Forbidden game-data extension in release archive: {entry}")
@@ -135,9 +143,13 @@ def collect_release_files() -> list[tuple[Path, str]]:
             rel = "Sys/" + item.relative_to(sys_dir).as_posix()
             files.append((item, rel))
 
-    ini_override = REPO_ROOT / "config" / "GameSettings" / "SB4E01.ini"
-    files = [(src, arc) for src, arc in files if arc != "Sys/GameSettings/SB4E01.ini"]
-    files.append((ini_override, "Sys/GameSettings/SB4E01.ini"))
+    ini_overrides = sorted((REPO_ROOT / "config" / "GameSettings").glob("SB4*.ini"))
+    if not ini_overrides:
+        raise FileNotFoundError("Missing config/GameSettings/SB4*.ini files")
+    override_arcs = {f"Sys/GameSettings/{p.name}" for p in ini_overrides}
+    files = [(src, arc) for src, arc in files if arc not in override_arcs]
+    for ini_path in ini_overrides:
+        files.append((ini_path, f"Sys/GameSettings/{ini_path.name}"))
     return files
 
 

@@ -1,7 +1,7 @@
-// Headless Super Mario Galaxy 2 (SB4E01) Wii disc extractor & setup helper for
-// RecompLauncher. Writes strictly under --data (<recompdata>), emits
-// `progress <0-1> <text>` lines, and prints `wrong-input game <reason>` on an
-// invalid disc/folder.
+// Headless Super Mario Galaxy 2 (USA SB4E01 / Europe SB4P01 / Japan SB4J01)
+// Wii disc extractor & setup helper for RecompLauncher. Writes strictly under
+// --data (<recompdata>), emits `progress <0-1> <text>` lines, and prints
+// `wrong-input game <reason>` on an invalid disc/folder.
 
 #include "moderngekko/game.hpp"
 #include "smg2_controls.hpp"
@@ -39,10 +39,30 @@ namespace fs = std::filesystem;
 
 namespace
 {
-constexpr std::string_view kRequiredDiscId = "SB4E01";
-// Retail USA SB4E01 Revolution SDK OSThread::SelectThread idle spin loop;
+bool IsSupportedDiscId(std::string_view disc_id)
+{
+  return disc_id == "SB4E01" || disc_id == "SB4P01" || disc_id == "SB4J01";
+}
+
+std::string_view RegionLabelForDiscId(std::string_view disc_id)
+{
+  if (disc_id == "SB4P01")
+    return "Europe";
+  if (disc_id == "SB4J01")
+    return "Japan";
+  return "USA";
+}
+
+// Retail Revolution SDK OSThread::SelectThread idle spin loop fallbacks;
 // overridden dynamically by DetectSdkIdlePc().
-constexpr std::uint32_t kDefaultIdlePc = 0x805BCCB0u;
+// Verified identical (0x805BCCB0) across retail USA (SB4E01), Europe (SB4P01),
+// and Japan (SB4J01).
+std::uint32_t DefaultIdlePcForDiscId(std::string_view disc_id)
+{
+  if (disc_id == "SB4E01" || disc_id == "SB4P01" || disc_id == "SB4J01")
+    return 0x805BCCB0u;
+  return 0u;
+}
 
 void EmitProgress(double fraction, std::string_view message)
 {
@@ -204,15 +224,16 @@ void EnsureDefaultControllerConfig(const fs::path& data_dir)
   smg2::controls::WriteWiimoteConfig(data_dir, smg2::controls::Preset::Auto, pads, true);
 }
 
-void WriteGameSettings(const fs::path& data_dir, const fs::path& main_dol)
+void WriteGameSettings(const fs::path& data_dir, const fs::path& main_dol,
+                       std::string_view disc_id)
 {
   const auto detected = DetectSdkIdlePc(main_dol);
-  const std::uint32_t idle_pc = detected.value_or(kDefaultIdlePc);
-  const fs::path ini_path = data_dir / "GameSettings" / "SB4E01.ini";
+  const std::uint32_t idle_pc = detected.value_or(DefaultIdlePcForDiscId(disc_id));
+  const fs::path ini_path = data_dir / "GameSettings" / (std::string(disc_id) + ".ini");
   std::ofstream out(ini_path, std::ios::trunc);
   if (!out)
     return;
-  out << "# SB4E01 - Super Mario Galaxy 2 (USA)\n"
+  out << "# " << disc_id << " - Super Mario Galaxy 2 (" << RegionLabelForDiscId(disc_id) << ")\n"
       << "[Core]\n";
   if (idle_pc != 0x80000000u && idle_pc != 0u)
   {
@@ -246,13 +267,15 @@ void WriteGameSettings(const fs::path& data_dir, const fs::path& main_dol)
       << "StereoConvergence = 929\n";
 }
 
-bool IsValidExtractedSmg2(const fs::path& game_dir)
+std::optional<std::string> InspectExtractedSmg2DiscId(const fs::path& game_dir)
 {
   if (!fs::is_regular_file(game_dir / "sys" / "main.dol") ||
       !fs::is_regular_file(game_dir / "sys" / "boot.bin"))
-    return false;
+    return std::nullopt;
   const auto inspected = moderngekko::InspectGame(game_dir);
-  return inspected && inspected.metadata->disc_id == kRequiredDiscId;
+  if (!inspected || !IsSupportedDiscId(inspected.metadata->disc_id))
+    return std::nullopt;
+  return inspected.metadata->disc_id;
 }
 
 bool CopyExtractedFolder(const fs::path& src, const fs::path& staging, std::string* error)
@@ -308,14 +331,14 @@ fs::path ExecutableDirectory(const char* argv0)
   return ec ? fs::current_path() : exe.parent_path();
 }
 
-std::string ModuleLibraryName()
+std::string ModuleLibraryName(std::string_view disc_id)
 {
 #if defined(_WIN32)
-  return "gSB4E01_recomp.dll";
+  return "g" + std::string(disc_id) + "_recomp.dll";
 #elif defined(__APPLE__)
-  return "gSB4E01_recomp.dylib";
+  return "g" + std::string(disc_id) + "_recomp.dylib";
 #else
-  return "gSB4E01_recomp.so";
+  return "g" + std::string(disc_id) + "_recomp.so";
 #endif
 }
 
@@ -387,15 +410,16 @@ bool RunLoggedCommand(const std::string& command, const fs::path& cwd, const fs:
 
 // Optional native static-recomp module builder for RecompLauncher releases:
 // When dolrecomp + recomp-sdk/ + Clang + CMake + Ninja are present, lifts
-// sys/main.dol (Wii Broadway) and builds gSB4E01_recomp into
+// sys/main.dol (Wii Broadway) and builds g<DISC_ID>_recomp into
 // {data}/StaticRecompModules/. Otherwise silently skips and the runner uses JIT64.
 void TryBuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
-                          const fs::path& game_dir, bool skip_recomp)
+                          const fs::path& game_dir, std::string_view disc_id, bool skip_recomp)
 {
   if (skip_recomp)
     return;
   std::error_code ec;
-  const std::string mod_name = ModuleLibraryName();
+  const std::string disc_id_str(disc_id);
+  const std::string mod_name = ModuleLibraryName(disc_id_str);
   const fs::path dest_dir = data_dir / "StaticRecompModules";
   const fs::path dest_mod = dest_dir / mod_name;
   if (fs::is_regular_file(dest_mod, ec) || fs::is_regular_file(exe_dir / mod_name, ec))
@@ -448,14 +472,14 @@ void TryBuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
   EmitProgress(0.75, "Lifting Super Mario Galaxy 2 DOL to C (DolRecomp Broadway)...");
   const std::string lift_cmd = "\"" + dolrecomp_exe.string() +
                                "\" --backend=c --cpu broadway \"" +
-                               (game_dir / "sys" / "main.dol").string() + "\" SB4E01 \"" +
-                               gen_root.string() + "\"";
+                               (game_dir / "sys" / "main.dol").string() + "\" " + disc_id_str +
+                               " \"" + gen_root.string() + "\"";
   if (!RunLoggedCommand(lift_cmd, exe_dir, log_file, false))
     return;
 
-  fs::path generated = gen_root / "SB4E01_generated";
-  std::string stem = "SB4E01";
-  if (!fs::is_regular_file(generated / "SB4E01.h", ec) &&
+  fs::path generated = gen_root / (disc_id_str + "_generated");
+  std::string stem = disc_id_str;
+  if (!fs::is_regular_file(generated / (stem + ".h"), ec) &&
       fs::is_regular_file(gen_root / "generated" / "generated.h", ec))
   {
     generated = gen_root / "generated";
@@ -486,7 +510,7 @@ void TryBuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
       "\"" + cmake_exe->string() + "\" -E env CMAKE_NINJA_FORCE_RESPONSE_FILE=1 \"" +
       cmake_exe->string() + "\" -S \"" + tpl_dir.string() + "\" -B \"" + build_dir.string() +
       "\" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=\"" +
-      clang_exe->generic_string() + "\" -DGAME_ID=SB4E01 -DGENERATED_DIR=\"" +
+      clang_exe->generic_string() + "\" -DGAME_ID=" + disc_id_str + " -DGENERATED_DIR=\"" +
       generated.generic_string() + "\" -DGXRUNTIME_DIR=\"" + gx_dir.generic_string() +
       "\" -DCHASSIS_ABI_DIR=\"" + abi_dir.generic_string() + "\" -DRECOMPCORE_MODULE_OPT_LEVEL=2";
   if (!RunLoggedCommand(cfg_cmd, exe_dir, log_file, true))
@@ -567,20 +591,24 @@ int main(int argc, char** argv)
   ec.clear();
 
   // Re-runs after an update (keeps_copy=true) may omit --game.
-  if (!force && IsValidExtractedSmg2(game_dir) && source_path.empty())
+  if (!force && source_path.empty())
   {
-    WriteGameSettings(data_dir, game_dir / "sys" / "main.dol");
-    EnsureWiiDolphinIni(data_dir);
-    EnsureDefaultControllerConfig(data_dir);
-    TryBuildStaticModule(exe_dir, data_dir, game_dir, skip_recomp);
-    EmitProgress(1.0, "Already set up");
-    return 0;
+    if (const auto existing_disc_id = InspectExtractedSmg2DiscId(game_dir))
+    {
+      WriteGameSettings(data_dir, game_dir / "sys" / "main.dol", *existing_disc_id);
+      EnsureWiiDolphinIni(data_dir);
+      EnsureDefaultControllerConfig(data_dir);
+      TryBuildStaticModule(exe_dir, data_dir, game_dir, *existing_disc_id, skip_recomp);
+      EmitProgress(1.0, "Already set up");
+      return 0;
+    }
   }
 
   if (source_path.empty())
   {
     EmitWrongInput(
-        "No Super Mario Galaxy 2 (USA / SB4E01) Wii disc image or extracted folder was provided.");
+        "No Super Mario Galaxy 2 (USA SB4E01 / Europe SB4P01 / Japan SB4J01) Wii disc image or "
+        "extracted folder was provided.");
     return 1;
   }
 
@@ -590,24 +618,28 @@ int main(int argc, char** argv)
     return 1;
   }
 
-  if (!force && IsValidExtractedSmg2(game_dir))
+  if (!force)
   {
-    WriteGameSettings(data_dir, game_dir / "sys" / "main.dol");
-    EnsureWiiDolphinIni(data_dir);
-    EnsureDefaultControllerConfig(data_dir);
-    TryBuildStaticModule(exe_dir, data_dir, game_dir, skip_recomp);
-    EmitProgress(1.0, "Already set up");
-    return 0;
+    if (const auto existing_disc_id = InspectExtractedSmg2DiscId(game_dir))
+    {
+      WriteGameSettings(data_dir, game_dir / "sys" / "main.dol", *existing_disc_id);
+      EnsureWiiDolphinIni(data_dir);
+      EnsureDefaultControllerConfig(data_dir);
+      TryBuildStaticModule(exe_dir, data_dir, game_dir, *existing_disc_id, skip_recomp);
+      EmitProgress(1.0, "Already set up");
+      return 0;
+    }
   }
 
   EmitProgress(0.01, "Opening " + source_path.filename().string());
 
   if (fs::is_directory(source_path, ec))
   {
-    if (!IsValidExtractedSmg2(source_path))
+    if (!InspectExtractedSmg2DiscId(source_path))
     {
       EmitWrongInput(
-          "Selected folder is not an extracted Super Mario Galaxy 2 (USA / SB4E01) copy.");
+          "Selected folder is not an extracted Super Mario Galaxy 2 (USA SB4E01 / Europe SB4P01 / "
+          "Japan SB4J01) copy.");
       return 1;
     }
     fs::create_directories(staging_dir, ec);
@@ -629,10 +661,12 @@ int main(int argc, char** argv)
     }
     const DiscIO::Partition partition = volume->GetGamePartition();
     const std::string disc_id = volume->GetGameID(partition);
-    if (disc_id != kRequiredDiscId)
+    if (!IsSupportedDiscId(disc_id))
     {
-      EmitWrongInput("Expected Super Mario Galaxy 2 USA (SB4E01), but this disc is " +
-                     (disc_id.empty() ? std::string("unknown") : disc_id) + ".");
+      EmitWrongInput(
+          "Expected Super Mario Galaxy 2 (USA SB4E01 / Europe SB4P01 / Japan SB4J01), but this "
+          "disc is " +
+          (disc_id.empty() ? std::string("unknown") : disc_id) + ".");
       return 1;
     }
     const DiscIO::FileSystem* filesystem = volume->GetFileSystem(partition);
@@ -676,10 +710,12 @@ int main(int argc, char** argv)
   }
 
   EmitProgress(0.72, "Verifying extracted files");
-  if (!IsValidExtractedSmg2(staging_dir))
+  const auto verified_disc_id = InspectExtractedSmg2DiscId(staging_dir);
+  if (!verified_disc_id)
   {
     fs::remove_all(staging_dir, ec);
-    EmitWrongInput("Extracted files failed Super Mario Galaxy 2 (SB4E01) validation.");
+    EmitWrongInput(
+        "Extracted files failed Super Mario Galaxy 2 (SB4E01 / SB4P01 / SB4J01) validation.");
     return 1;
   }
 
@@ -693,10 +729,10 @@ int main(int argc, char** argv)
     return 1;
   }
 
-  WriteGameSettings(data_dir, game_dir / "sys" / "main.dol");
+  WriteGameSettings(data_dir, game_dir / "sys" / "main.dol", *verified_disc_id);
   EnsureWiiDolphinIni(data_dir);
   EnsureDefaultControllerConfig(data_dir);
-  TryBuildStaticModule(exe_dir, data_dir, game_dir, skip_recomp);
+  TryBuildStaticModule(exe_dir, data_dir, game_dir, *verified_disc_id, skip_recomp);
   EmitProgress(1.0, "Super Mario Galaxy 2 ready");
   return 0;
 }

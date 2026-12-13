@@ -13,6 +13,7 @@
 #include "netplay_session.hpp"
 #include "netplay_compatibility.hpp"
 #include "smg2_controls.hpp"
+#include "smg2_features.hpp"
 
 #include "Core/Boot/Boot.h"
 #include "Core/Config/MainSettings.h"
@@ -577,7 +578,9 @@ bool RunInteractiveLobby(RuntimeConfig& runtime_config,
 int RunSmg2NetplayLobby(RuntimeConfig runtime_config,
                         ConfigResult frontend_config,
                         NetplayOptions options,
-                        smg2::controls::Preset preset) {
+                        smg2::controls::Preset preset,
+                        smg2::features::Smg2Settings smg2_settings,
+                        int effective_volume) {
   if (options.controllers.empty())
     return static_cast<int>(NetplayExitCode::InvalidConfiguration);
   if (options.controllers.size() > 2)
@@ -710,8 +713,18 @@ int RunSmg2NetplayLobby(RuntimeConfig runtime_config,
       result = 1;
       break;
     }
+    smg2::features::ApplyDisplayAndPacingSettings(smg2_settings,
+                                                  runtime_config.headless);
+    smg2::features::VolumeController::ApplyAudioVolume(
+        effective_volume, runtime_config.audio.mute);
+    smg2::features::VolumeController volume_controller;
+    if (!runtime_config.headless) {
+      volume_controller.Start(runtime_config.user_directory, effective_volume,
+                              runtime_config.audio.mute);
+    }
     ui.SetRuntime(created.runtime.get());
     const RuntimeRunResult run_result = created.runtime->Run();
+    volume_controller.Stop();
     ui.SetRuntime(nullptr);
     client->Stop();
     client->StopGame();
@@ -733,7 +746,9 @@ int RunSmg2NetplayLobby(RuntimeConfig runtime_config,
 
 int RunSmg2NetplayMenu(RuntimeConfig runtime_config,
                        ConfigResult frontend_config,
-                       smg2::controls::Preset preset) {
+                       smg2::controls::Preset preset,
+                       smg2::features::Smg2Settings smg2_settings,
+                       int effective_volume) {
   std::array<char, 64> nickname_buf{};
   std::array<char, 128> address_buf{};
   std::snprintf(nickname_buf.data(), nickname_buf.size(), "%s",
@@ -905,14 +920,19 @@ int RunSmg2NetplayMenu(RuntimeConfig runtime_config,
 
   return RunSmg2NetplayLobby(std::move(runtime_config),
                              std::move(frontend_config), std::move(options),
-                             selected_preset);
+                             selected_preset, std::move(smg2_settings),
+                             effective_volume);
 }
 
 int RunNetplayLobby(RuntimeConfig runtime_config, ConfigResult frontend_config,
                     NetplayOptions options) {
+  const auto smg2_settings =
+      smg2::features::LoadSmg2Settings(runtime_config.user_directory);
+  const int effective_volume = smg2_settings.audio_volume;
   return RunSmg2NetplayLobby(std::move(runtime_config),
                              std::move(frontend_config), std::move(options),
-                             smg2::controls::Preset::Auto);
+                             smg2::controls::Preset::Auto, smg2_settings,
+                             effective_volume);
 }
 
 }  // namespace moderngekko::frontend

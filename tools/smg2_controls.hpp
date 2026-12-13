@@ -121,12 +121,19 @@ inline std::vector<DetectedGamepad> EnumerateGamepadsActiveSdl() {
 }
 
 // Standalone SDL probe (ONLY call when Dolphin is NOT running and before/outside Vulkan).
+// Uses SDL_InitSubSystem / SDL_QuitSubSystem (never SDL_Quit) and disables SDL's WGI
+// backend on Windows (matching Dolphin's InputBackend) so first-run probing cannot
+// corrupt Win32/COM/SDL global state and trigger 0xC000041D on Windows Vulkan teardown.
 inline std::vector<DetectedGamepad> ProbeConnectedGamepads() {
   std::vector<DetectedGamepad> pads;
-  if (!SDL_Init(SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK))
+#if defined(_WIN32)
+  SDL_SetHint(SDL_HINT_JOYSTICK_WGI, "0");
+#endif
+  constexpr SDL_InitFlags kProbeFlags = SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK;
+  if (!SDL_InitSubSystem(kProbeFlags))
     return pads;
   pads = EnumerateGamepadsActiveSdl();
-  SDL_Quit();
+  SDL_QuitSubSystem(kProbeFlags);
   return pads;
 }
 

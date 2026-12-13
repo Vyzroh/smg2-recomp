@@ -1,4 +1,4 @@
-// Super Mario Galaxy 2 (SB4E01) Native Runner with:
+// Super Mario Galaxy 2 (SB4E01 / SB4P01 / SB4J01) Native Runner with:
 // - Selectable Wii Remote + Nunchuk control presets (auto, gamepad-stick,
 //   gamepad-gyro, kbm) for IR pointer, Shake-to-Spin, and Fluzzard/Ball Tilt
 // - Local 2-Player Co-Star Luma ([Wiimote2])
@@ -53,11 +53,15 @@
 namespace moderngekko::frontend {
 int RunSmg2NetplayMenu(RuntimeConfig runtime_config,
                        ConfigResult frontend_config,
-                       smg2::controls::Preset preset);
+                       smg2::controls::Preset preset,
+                       smg2::features::Smg2Settings smg2_settings,
+                       int effective_volume);
 int RunSmg2NetplayLobby(RuntimeConfig runtime_config,
                         ConfigResult frontend_config,
                         NetplayOptions options,
-                        smg2::controls::Preset preset);
+                        smg2::controls::Preset preset,
+                        smg2::features::Smg2Settings smg2_settings,
+                        int effective_volume);
 }  // namespace moderngekko::frontend
 
 namespace fs = std::filesystem;
@@ -534,14 +538,12 @@ int RunMain(int argc, char** argv) {
     std::cerr << "invalid game: " << inspected.error << '\n';
     return 2;
   }
-#ifdef MODERNGEKKO_REQUIRED_DISC_ID
-  if (inspected.metadata->disc_id != MODERNGEKKO_REQUIRED_DISC_ID) {
-    std::cerr << "unsupported disc ID: expected " MODERNGEKKO_REQUIRED_DISC_ID
-                 ", got "
-              << inspected.metadata->disc_id << '\n';
+  const std::string& disc_id = inspected.metadata->disc_id;
+  if (disc_id != "SB4E01" && disc_id != "SB4P01" && disc_id != "SB4J01") {
+    std::cerr << "unsupported disc ID: expected SB4E01, SB4P01, or SB4J01, got "
+              << disc_id << '\n';
     return 2;
   }
-#endif
 
   if (module_path.empty()) {
     if (const char* env = std::getenv("STATICRECOMP_MODULE"))
@@ -572,12 +574,27 @@ int RunMain(int argc, char** argv) {
     config.graphics.backend = "Vulkan";
 #endif
 
+  const int effective_volume =
+      requested_volume.value_or(smg2_settings.audio_volume);
+  smg2::features::Smg2Settings effective_settings = smg2_settings;
+  if (requested_aspect)
+    effective_settings.aspect_ratio = *requested_aspect;
+  if (requested_vsync)
+    effective_settings.vsync = *requested_vsync;
+  if (requested_anisotropy)
+    effective_settings.anisotropy = *requested_anisotropy;
+  if (requested_msaa)
+    effective_settings.msaa = *requested_msaa;
+  if (requested_show_fps)
+    effective_settings.show_fps = *requested_show_fps;
+
   const smg2::controls::Preset active_preset =
       requested_preset.value_or(smg2::controls::Preset::Auto);
 
   if (netplay_menu && !netplay_role) {
     return moderngekko::frontend::RunSmg2NetplayMenu(
-        std::move(config), std::move(frontend_config), active_preset);
+        std::move(config), std::move(frontend_config), active_preset,
+        effective_settings, effective_volume);
   }
 
   if (netplay_role) {
@@ -618,7 +635,7 @@ int RunMain(int argc, char** argv) {
                                       &save_error);
     return moderngekko::frontend::RunSmg2NetplayLobby(
         std::move(config), std::move(frontend_config), std::move(options),
-        active_preset);
+        active_preset, effective_settings, effective_volume);
   }
 
   EnsureSmg2Wiimotes(config.user_directory, requested_preset, requested_costar,
@@ -637,19 +654,6 @@ int RunMain(int argc, char** argv) {
   const fs::path user_directory = config.user_directory;
   const bool headless = config.headless;
   const bool initial_muted = config.audio.mute;
-  const int effective_volume =
-      requested_volume.value_or(smg2_settings.audio_volume);
-  smg2::features::Smg2Settings effective_settings = smg2_settings;
-  if (requested_aspect)
-    effective_settings.aspect_ratio = *requested_aspect;
-  if (requested_vsync)
-    effective_settings.vsync = *requested_vsync;
-  if (requested_anisotropy)
-    effective_settings.anisotropy = *requested_anisotropy;
-  if (requested_msaa)
-    effective_settings.msaa = *requested_msaa;
-  if (requested_show_fps)
-    effective_settings.show_fps = *requested_show_fps;
 
   int effective_autosave_seconds = 0;
   const bool explicit_autosave_interval =
@@ -732,7 +736,8 @@ int RunMain(int argc, char** argv) {
                            effective_autosave_slots,
                            [] { rl_ach_casual("savestate"); },
                            effective_native_backup_enabled,
-                           effective_native_backup_slots);
+                           effective_native_backup_slots,
+                           disc_id);
   }
 
   std::once_flag stop_features_once;

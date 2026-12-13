@@ -7,8 +7,8 @@
     {
       "id": "game",
       "role": "game",
-      "label": "Super Mario Galaxy 2 (USA) Wii disc image (.iso, .rvz, .wbfs) or extracted folder (SB4E01)",
-      "help": "Provide your legally dumped USA copy of Super Mario Galaxy 2 (SB4E01).",
+      "label": "Super Mario Galaxy 2 Wii disc image (.iso, .rvz, .wbfs) or extracted folder (USA / Europe / Japan)",
+      "help": "Provide your legally dumped copy of Super Mario Galaxy 2: USA (SB4E01), Europe (SB4P01), or Japan (SB4J01).",
       "formats": [
         {
           "type": "file",
@@ -19,13 +19,23 @@
         }
       ],
       "check": {
-        "ids": ["SB4E01"]
+        "ids": ["SB4E01", "SB4P01", "SB4J01"]
       },
       "dumps": [
         {
           "name": "USA (En,Fr,Es)",
           "size": 4699979776,
           "crc32": "fbc19306"
+        },
+        {
+          "name": "Europe (En,Fr,De,Es,It)",
+          "size": 4699979776,
+          "crc32": "04637269"
+        },
+        {
+          "name": "Japan",
+          "size": 4699979776,
+          "crc32": "fd072a5f"
         }
       ]
     }

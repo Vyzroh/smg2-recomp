@@ -1,0 +1,58 @@
+name: CI Fast Checks
+
+# Ultra-lightweight checks (~15s on ubuntu-latest, zero macOS/C++ minutes)
+# running on every push to main and every pull request.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fast-checks:
+    name: Repo Audit, Manifest Schema & Python Syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PIP_BREAK_SYSTEM_PACKAGES: '1'
+    steps:
+      - name: Checkout repository (shallow, no submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+          fetch-depth: 1
+
+      - name: Verify clean repository (zero game data or oversized binaries)
+        run: python3 tools/verify_clean_repo.py
+
+      - name: Validate recomplauncher.json against official schema
+        run: |
+          python3 -m pip install --quiet --disable-pip-version-check jsonschema
+          python3 - <<'PY'
+          import json
+          import pathlib
+          import urllib.request
+          import jsonschema
+
+          manifest_path = pathlib.Path("recomplauncher.json")
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          if manifest.get("format") != 1:
+              raise SystemExit("FAIL: recomplauncher.json must have format=1")
+
+          schema_url = "https://raw.githubusercontent.com/elripalda/RecompLauncher/main/docs/recomplauncher.schema.json"
+          req = urllib.request.Request(schema_url, headers={"User-Agent": "SMG2Recomp-CI/1.0"})
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              schema = json.loads(resp.read().decode("utf-8"))
+
+          jsonschema.validate(instance=manifest, schema=schema)
+          print("OK: recomplauncher.json conforms to official RecompLauncher schema.")
+          PY
+
+      - name: Byte-compile Python tooling
+        run: python3 -m py_compile setup.py play.py tools/*.py

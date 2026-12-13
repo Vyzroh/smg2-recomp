@@ -1,6 +1,6 @@
 #pragma once
 
-// Super Mario Galaxy 2 (SB4E01) Quality-of-Life Features:
+// Super Mario Galaxy 2 (SB4E01 / SB4P01 / SB4J01) Quality-of-Life Features:
 //   1. Persistent user settings ({user_dir}/smg2.ini):
 //      - [Audio]    volume (0..100, default 100)
 //      - [Display]  aspect_ratio (auto|16:9|4:3|21:9|32:9|stretch, default auto),
@@ -16,7 +16,8 @@
 //      - Ctrl+M : Toggle mute (remembers last non-zero volume)
 //   3. Native Wii Save Backup Watcher & Optional Savestate / Quick-Save Manager:
 //      - Primary (default ON, Hardcore Achievements safe): watches SMG2's native Wii NAND save
-//        {user_dir}/Wii/title/00010000/53423445/data/GameData.bin and copies rolling backups to
+//        {user_dir}/Wii/title/00010000/<title_id_hex>/data/GameData.bin (53423445 USA,
+//        53423450 Europe, 5342344a Japan) and copies rolling backups to
 //        {user_dir}/SaveBackups/GameData_1.bin .. GameData_<slots>.bin on every in-game save.
 //      - Secondary (default OFF / opt-in): periodic Dolphin savestates in
 //        {user_dir}/StateSaves/autosave_1.sav .. autosave_<slots>.sav on active Running time.
@@ -721,6 +722,7 @@ private:
 
   mutable std::mutex state_mutex_;
   std::filesystem::path user_dir_;
+  std::string disc_id_ = "SB4E01";
   int volume_ = 100;
   int last_nonzero_volume_ = 100;
   bool muted_ = false;
@@ -819,8 +821,23 @@ public:
     return smg2::features::FindLatestNativeBackup(user_dir);
   }
 
-  static std::filesystem::path NativeSavePath(const std::filesystem::path& user_dir) {
-    return user_dir / "Wii" / "title" / "00010000" / "53423445" / "data" / "GameData.bin";
+  static std::string WiiTitleIdHex(std::string_view disc_id) {
+    static constexpr char kHex[] = "0123456789abcdef";
+    const std::string_view effective = (disc_id.size() >= 4) ? disc_id.substr(0, 4) : "SB4E";
+    std::string hex;
+    hex.reserve(8);
+    for (std::size_t i = 0; i < 4; ++i) {
+      const auto b = static_cast<unsigned char>(effective[i]);
+      hex.push_back(kHex[(b >> 4) & 0x0Fu]);
+      hex.push_back(kHex[b & 0x0Fu]);
+    }
+    return hex;
+  }
+
+  static std::filesystem::path NativeSavePath(const std::filesystem::path& user_dir,
+                                              std::string_view disc_id = "SB4E01") {
+    return user_dir / "Wii" / "title" / "00010000" / WiiTitleIdHex(disc_id) / "data" /
+           "GameData.bin";
   }
 
   static std::filesystem::path NativeBackupDir(const std::filesystem::path& user_dir) {
@@ -846,9 +863,11 @@ public:
              int savestate_slots,
              LoadSavestateCallback on_load_savestate_callback = {},
              bool native_backup_enabled = true,
-             int native_backup_slots = 5) {
+             int native_backup_slots = 5,
+             std::string disc_id = "SB4E01") {
     Stop();
     user_dir_ = user_dir;
+    disc_id_ = (disc_id.size() >= 4) ? std::move(disc_id) : std::string("SB4E01");
     interval_seconds_ = std::max(savestate_interval_seconds, 0);
     slots_ = std::clamp(savestate_slots, kMinAutosaveSlots, kMaxAutosaveSlots);
     on_load_savestate_callback_ = std::move(on_load_savestate_callback);
@@ -932,7 +951,7 @@ private:
     auto last_hotkey_action = clock::now() - hotkey_cooldown;
 
     // Native Wii NAND save watcher state (GameData.bin -> SaveBackups/GameData_X.bin)
-    const std::filesystem::path native_save_path = NativeSavePath(user_dir_);
+    const std::filesystem::path native_save_path = NativeSavePath(user_dir_, disc_id_);
     std::vector<std::uint8_t> last_backed_up_bytes;
     int next_native_slot =
         native_backup_enabled_ ? DetermineInitialNativeBackupSlot(last_backed_up_bytes) : 1;
@@ -1071,6 +1090,7 @@ private:
   }
 
   std::filesystem::path user_dir_;
+  std::string disc_id_ = "SB4E01";
   int interval_seconds_ = 0;
   int slots_ = 3;
   LoadSavestateCallback on_load_savestate_callback_;
