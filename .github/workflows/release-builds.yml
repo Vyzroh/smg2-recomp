@@ -57,7 +57,7 @@ jobs:
             artifact: SMG2Recomp-Linux-x64
           - platform: macos
             label: macOS arm64
-            os: macos-14
+            os: macos-latest
             artifact: SMG2Recomp-macOS-arm64
           - platform: windows
             label: Windows x64
