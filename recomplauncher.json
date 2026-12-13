@@ -43,7 +43,7 @@
   "prepare": {
     "program": ["SMG2RecompPrepare.exe", "SMG2RecompPrepare"],
     "args": ["--data", "{data}", "--game={input:game}"],
-    "label": "Extracting Super Mario Galaxy 2 game files",
+    "label": "Extracting and statically recompiling Super Mario Galaxy 2",
     "done": [
       "{data}/Game/sys/main.dol",
       "{data}/Game/sys/boot.bin"

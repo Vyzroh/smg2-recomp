@@ -725,6 +725,7 @@ int RunSmg2NetplayLobby(RuntimeConfig runtime_config,
     ui.SetRuntime(created.runtime.get());
     const RuntimeRunResult run_result = created.runtime->Run();
     volume_controller.Stop();
+    smg2::features::DetachDolphinNoGuiWindowProc(runtime_config.headless);
     ui.SetRuntime(nullptr);
     client->Stop();
     client->StopGame();

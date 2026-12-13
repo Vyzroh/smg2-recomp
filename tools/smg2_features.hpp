@@ -1099,4 +1099,34 @@ private:
   std::jthread thread_;
 };
 
+// Work around ModernGekko/DolphinNoGUI Windows teardown order:
+// ~Runtime() calls UICommon::Shutdown() (destroying Config layers) before
+// ~PlatformWin32() calls DestroyWindow(m_hwnd). If the render window still
+// has focus, DestroyWindow sends WM_KILLFOCUS -> Config::SetCurrent() ->
+// null deref (0xC0000005 -> 0xC000041D). Hide the DolphinNoGUI window and
+// detach its WndProc to DefWindowProcW right after Runtime::Run() returns
+// (while Config is still alive) so DestroyWindow cannot invoke WndProc
+// after Config::Shutdown().
+inline void DetachDolphinNoGuiWindowProc(bool headless) {
+#if defined(_WIN32)
+  if (headless)
+    return;
+  EnumThreadWindows(
+      GetCurrentThreadId(),
+      [](HWND hwnd, LPARAM) -> BOOL {
+        wchar_t cls[64]{};
+        const int len = GetClassNameW(hwnd, cls, 64);
+        if (len > 0 && std::wstring_view(cls, static_cast<std::size_t>(len)) == L"DolphinNoGUI") {
+          ShowWindow(hwnd, SW_HIDE);
+          SetWindowLongPtrW(hwnd, GWLP_WNDPROC,
+                            reinterpret_cast<LONG_PTR>(&DefWindowProcW));
+        }
+        return TRUE;
+      },
+      0);
+#else
+  (void)headless;
+#endif
+}
+
 }  // namespace smg2::features

@@ -774,6 +774,7 @@ int RunMain(int argc, char** argv) {
 
   const moderngekko::RuntimeRunResult result = created.runtime->Run();
   stop_features();
+  smg2::features::DetachDolphinNoGuiWindowProc(headless);
   ach_poller.request_stop();
   ach_poller.join();
   signal_watcher.request_stop();

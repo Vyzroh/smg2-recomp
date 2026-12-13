@@ -118,8 +118,7 @@ def collect_release_files() -> list[tuple[Path, str]]:
         files.append((p, name))
 
     # Bundle portable open-source static-recomp module SDK (zero game data) so
-    # SMG2RecompPrepare can optionally compile gSB4E01_recomp locally if the
-    # player has Clang + CMake + Ninja installed.
+    # SMG2RecompPrepare can compile gSB4*01_recomp locally via auto-cached Zig.
     dolphin_dir = REPO_ROOT / "lib" / "ModernGekko" / "vendor" / "dolphin"
     sdk_roots = [
         (dolphin_dir / "module-template", "recomp-sdk/module-template"),
@@ -131,7 +130,7 @@ def collect_release_files() -> list[tuple[Path, str]]:
         if not src_root.is_dir():
             raise FileNotFoundError(f"Missing recomp-sdk source directory: {src_root}")
         for item in sorted(src_root.rglob("*")):
-            if item.is_file() and item.suffix.lower() in (".c", ".h", ".hpp", ".py", ".txt", ".cmake", ".in"):
+            if item.is_file() and item.suffix.lower() in (".c", ".h", ".hpp", ".py", ".txt", ".cmake", ".in", ".exports"):
                 rel = f"{arc_prefix}/{item.relative_to(src_root).as_posix()}"
                 files.append((item, rel))
 
