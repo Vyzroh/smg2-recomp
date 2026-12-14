@@ -57,7 +57,7 @@
       "{data}/Game",
       "--user-dir",
       "{data}",
-      "--allow-interpreter"
+      "--require-module"
     ]
   },
   "config": [
@@ -95,7 +95,7 @@
       "ensure": {
         "Audio/volume": "100",
         "Display/aspect_ratio": "auto",
-        "Display/vsync": "true",
+        "Display/vsync": "false",
         "Display/anisotropy": "16",
         "Display/msaa": "1",
         "Display/show_fps": "false",
@@ -109,7 +109,7 @@
       "new": {
         "Audio/volume": "100",
         "Display/aspect_ratio": "auto",
-        "Display/vsync": "true",
+        "Display/vsync": "false",
         "Display/anisotropy": "16",
         "Display/msaa": "1",
         "Display/show_fps": "false",
@@ -173,11 +173,11 @@
       "help": "Synchronizes presentation to your display to prevent tearing while keeping SMG2 locked to its native 59.94 Hz physics tick.",
       "in": "smg2",
       "choices": [
-        { "label": "On — Tear-Free 60 Hz (Default)", "set": { "Display/vsync": "true" } },
-        { "label": "Off", "set": { "Display/vsync": "false" } }
+        { "label": "Off — Lowest Latency & Smooth Open Areas (Default)", "set": { "Display/vsync": "false" } },
+        { "label": "On — Tear-Free VSync", "set": { "Display/vsync": "true" } }
       ],
       "defaults": {
-        "Display/vsync": "true"
+        "Display/vsync": "false"
       }
     },
     {

@@ -126,7 +126,7 @@ void Usage() {
                "       [--controls <auto|gamepad-stick|gamepad-gyro|kbm>]\n"
                "       [--co-star | --single-player] [--auto-controllers]\n"
                "       [--mods <directory>] [--no-mods]\n"
-               "       [--wayland] [-X11] [--headless] [--allow-interpreter] [--require-module]\n"
+               "       [--wayland] [-X11] [--headless] [--require-module]\n"
                "       [--cache-affinity | --no-cache-affinity]\n"
                "       [--netplay-menu | --netplay-host | --netplay-join <host>] [--netplay-port <port>]\n"
                "       [--nickname <name>] [--buffer <auto|1-20>] [--controller <device>]...\n"
@@ -188,6 +188,41 @@ fs::path ExecutableDirectory(const char* argv0) {
 #endif
   const fs::path exe = fs::weakly_canonical(argv0, ec);
   return ec ? fs::current_path() : exe.parent_path();
+}
+
+bool RunSiblingPrepare(const fs::path& exe_dir, const fs::path& user_dir,
+                       const fs::path& game_root) {
+#if defined(_WIN32)
+  const fs::path prepare_exe = exe_dir / "SMG2RecompPrepare.exe";
+#else
+  const fs::path prepare_exe = exe_dir / "SMG2RecompPrepare";
+#endif
+  std::error_code ec;
+  if (!fs::is_regular_file(prepare_exe, ec))
+    return false;
+#if defined(_WIN32)
+  std::wstring cmd =
+      L"\"" + prepare_exe.wstring() + L"\" --data \"" + user_dir.wstring() +
+      L"\" --game=\"" + game_root.wstring() + L"\"";
+  STARTUPINFOW si{};
+  si.cb = sizeof(si);
+  PROCESS_INFORMATION pi{};
+  DWORD exit_code = 1;
+  if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                      exe_dir.wstring().c_str(), &si, &pi)) {
+    return false;
+  }
+  WaitForSingleObject(pi.hProcess, INFINITE);
+  GetExitCodeProcess(pi.hProcess, &exit_code);
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  return exit_code == 0;
+#else
+  const std::string cmd = "\"" + prepare_exe.string() + "\" --data \"" +
+                          user_dir.string() + "\" --game=\"" +
+                          game_root.string() + "\"";
+  return std::system(cmd.c_str()) == 0;
+#endif
 }
 
 // Configure WiimoteNew.ini ONLY if missing, forced (--auto-controllers), or if
@@ -453,9 +488,11 @@ int RunMain(int argc, char** argv) {
       config.automation.directory = value("--automation-dir");
     else if (arg == "--headless")
       config.headless = true;
-    else if (arg == "--allow-interpreter")
-      config.allow_interpreter = true;
-    else if (arg == "--require-module")
+    else if (arg == "--allow-interpreter") {
+      std::cerr << "SMG2Recomp is a pure native static-recompilation port; "
+                   "--allow-interpreter / JIT64 fallback is not supported.\n";
+      return 2;
+    } else if (arg == "--require-module")
       require_module = true;
     else if (arg == "--auto-controllers")
       auto_controllers = true;
@@ -545,12 +582,14 @@ int RunMain(int argc, char** argv) {
     return 2;
   }
 
+  (void)require_module;
+  config.allow_interpreter = false;
+  const std::string module_name =
+      "g" + inspected.metadata->disc_id + "_recomp" + LibrarySuffix();
   if (module_path.empty()) {
     if (const char* env = std::getenv("STATICRECOMP_MODULE"))
       module_path = env;
     else {
-      const std::string module_name =
-          "g" + inspected.metadata->disc_id + "_recomp" + LibrarySuffix();
       const auto bundled = executable_directory / module_name;
       const auto user_module =
           config.user_directory / "StaticRecompModules" / module_name;
@@ -558,16 +597,28 @@ int RunMain(int argc, char** argv) {
         module_path = bundled;
       else if (fs::is_regular_file(user_module))
         module_path = user_module;
+      else {
+        std::cout << "Native static-recomp module (" << module_name
+                  << ") not found; running SMG2RecompPrepare...\n"
+                  << std::flush;
+        if (RunSiblingPrepare(executable_directory, config.user_directory,
+                              config.game_root) &&
+            fs::is_regular_file(user_module)) {
+          module_path = user_module;
+        }
+      }
     }
   }
-  if (!module_path.empty())
-    config.module =
-        moderngekko::ModuleSource::DynamicPath(std::move(module_path));
-  else if (!require_module && !config.allow_interpreter) {
-    config.allow_interpreter = true;
-    std::cout << "no native module found; falling back to JIT64/interpreter "
-                 "(pass --require-module to disallow)\n";
+  if (module_path.empty()) {
+    std::cerr << "error: required native static-recomp module not found ("
+              << module_name
+              << "). Run Easy Setup / SMG2RecompPrepare first, or check "
+              << (config.user_directory / "Logs" / "static_recomp_build.log")
+              << ".\n";
+    return 1;
   }
+  config.module =
+      moderngekko::ModuleSource::DynamicPath(std::move(module_path));
 
 #if defined(__linux__) || defined(_WIN32)
   if (!config.headless && config.graphics.backend.empty())

@@ -25,7 +25,7 @@ A native PC port and static recompilation of **Super Mario Galaxy 2** (**USA `SB
 2. Download the latest release for your OS from **[GitHub Releases](https://github.com/Vyzroh/smg2-recomp/releases/latest)** (or install it from RecompLauncher).
 3. During **Easy Setup**, select your dumped *Super Mario Galaxy 2* disc image (`.iso`, `.rvz`, `.wbfs`, `.gcz`, `.wia`) or extracted folder.
    - Setup runs **once** — after extraction finishes, click **Play** anytime without re-running setup.
-   - During first-time setup, RecompLauncher automatically downloads and caches a portable C compiler (`Cache/zig/`) and compiles your disc's `main.dol` into a native static-recomp module (`g<DISC_ID>_recomp`) — no Clang, CMake, Ninja, or Visual Studio required (with full-speed JIT64 fallback if offline).
+   - During first-time setup, RecompLauncher automatically downloads and caches a portable C compiler (`Cache/zig/`) and compiles your disc's `main.dol` into a pure native static-recomp module (`g<DISC_ID>_recomp`) — no Clang, CMake, Ninja, or Visual Studio required (requires internet during first-time setup or a pre-installed `zig`).
 4. Customize **Display**, **Controls**, **Audio**, **Saves**, and **Multiplayer** directly in RecompLauncher's settings panel.
 
 ### Option 2: Standalone Release

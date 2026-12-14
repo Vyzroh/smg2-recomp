@@ -4,8 +4,7 @@
 // Fixes & enhancements over upstream ModernGekko netplay_session.cpp:
 // - Uses SMG2 Wii Remote + Nunchuk (P1 Mario) + Co-Star Luma (P2) control
 //   presets instead of sideways Wii Remote defaults.
-// - Selects StaticRecomp when a static module is loaded, else JIT64 (so
-//   RecompLauncher --allow-interpreter release builds work cleanly in Netplay).
+// - Always requires StaticRecomp with the native game module (pure native port).
 // - Adds --netplay-menu ImGui Host/Join dialog for RecompLauncher users.
 // - Supports SMG2_NETPLAY_AUTO_START for automated 2-instance UDP loopback tests
 //   (waits until local player's game_status == SameGame before SetReady(true)).
@@ -592,17 +591,18 @@ int RunSmg2NetplayLobby(RuntimeConfig runtime_config,
         runtime_config.user_directory, preset, options.controllers, &cfg_err);
   }
 
+  if (runtime_config.module.kind == ModuleSource::Kind::None) {
+    std::cerr << "netplay: native static-recomp module is required\n";
+    return static_cast<int>(NetplayExitCode::InvalidConfiguration);
+  }
+
   std::cerr << "netplay: initializing Dolphin services\n";
   UICommon::SetUserDirectory(runtime_config.user_directory.string());
   UICommon::Init();
   detail::SetExternalUICommon(true);
 
-  const bool has_static_module =
-      runtime_config.module.kind != ModuleSource::Kind::None;
   Config::SetBase(Config::MAIN_CPU_THREAD, true);
-  Config::SetBase(Config::MAIN_CPU_CORE,
-                  has_static_module ? PowerPC::CPUCore::StaticRecomp
-                                    : PowerPC::CPUCore::JIT64);
+  Config::SetBase(Config::MAIN_CPU_CORE, PowerPC::CPUCore::StaticRecomp);
   Config::SetBase(Config::NETPLAY_SAVEDATA_LOAD, true);
   Config::SetBase(Config::NETPLAY_SAVEDATA_WRITE, true);
   Config::SetBase(Config::NETPLAY_SAVEDATA_SYNC_ALL_WII, false);

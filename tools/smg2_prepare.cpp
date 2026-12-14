@@ -213,7 +213,8 @@ void EnsureWiiDolphinIni(const fs::path& data_dir)
          "SyncOnSkipIdle = True\n"
          "PrecisionFrameTiming = True\n"
          "AudioFillGaps = True\n"
-         "AudioPreservePitch = True\n"
+         "AudioPreservePitch = False\n"
+         "AudioBufferSize = 100\n"
          "[DSP]\n"
          "DSPThread = True\n"
          "[Display]\n"
@@ -250,16 +251,17 @@ void WriteGameSettings(const fs::path& data_dir, const fs::path& main_dol,
       << "SyncOnSkipIdle = True\n"
       << "PrecisionFrameTiming = True\n"
       << "AudioFillGaps = True\n"
-      << "AudioPreservePitch = True\n\n"
+      << "AudioPreservePitch = False\n"
+      << "AudioBufferSize = 100\n\n"
       << "[Video_Settings]\n"
       << "BackendMultithreading = True\n"
-      << "ShaderCompilerThreads = -1\n"
+      << "ShaderCompilerThreads = 2\n"
       << "ShaderPrecompilerThreads = -1\n"
       << "FastDepthCalc = True\n\n"
       << "[Video_Hacks]\n"
       << "EFBAccessEnable = True\n"
       << "EFBAccessDeferInvalidation = True\n"
-      << "EFBAccessTileSize = 64\n"
+      << "EFBAccessTileSize = 0\n"
       << "EFBEmulateFormatChanges = False\n"
       << "EFBToTextureEnable = True\n"
       << "XFBToTextureEnable = True\n"
@@ -784,10 +786,10 @@ bool RunLoggedCommand(const std::string& cmd_line, const fs::path& work_dir,
 #endif
 }
 
-// Portable native static-recompilation during Easy Setup using bundled dolrecomp,
+// Pure native static-recompilation during Easy Setup using bundled dolrecomp,
 // recomp-sdk/, and an auto-cached Zig 0.14.0 C compiler (no external Clang,
-// CMake, Ninja, Python, or Visual Studio required). Never fails setup if
-// offline or compilation fails; the runner falls back seamlessly to JIT64.
+// CMake, Ninja, Python, or Visual Studio required). Requires a valid native
+// module build to succeed; JIT64/interpreter fallback is disabled.
 std::optional<fs::path> EnsurePortableZig(const fs::path& data_dir, const fs::path& log_file)
 {
   constexpr const char* kZigVersion = "0.14.0";
@@ -884,19 +886,105 @@ std::optional<fs::path> EnsurePortableZig(const fs::path& data_dir, const fs::pa
   return cached_zig;
 }
 
-void TryBuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
-                          const fs::path& game_dir, std::string_view disc_id, bool skip_recomp)
+std::string ReadTrimmedFile(const fs::path& path)
+{
+  std::ifstream in(path);
+  if (!in)
+    return {};
+  std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  while (!text.empty() &&
+         (text.back() == '\n' || text.back() == '\r' || text.back() == ' ' || text.back() == '\t'))
+  {
+    text.pop_back();
+  }
+  return text;
+}
+
+std::size_t PatchIdleLoopEarlyReturn(const fs::path& chunks_dir, std::uint32_t idle_pc)
+{
+  if (idle_pc == 0u || idle_pc == 0x80000000u)
+    return 0;
+
+  std::ostringstream oss;
+  oss << std::uppercase << std::hex << std::setw(8) << std::setfill('0') << idle_pc;
+  const std::string hex_pc = oss.str();
+
+  const std::string needle =
+      "            if (ctx->downcount <= -(s64)DOLRECOMP_C_LOOP_CYCLE_BUDGET) {\n"
+      "                ctx->pc = 0x" + hex_pc + "u;\n"
+      "                return;\n"
+      "            }\n"
+      "            goto label_" + hex_pc + ";\n";
+  const std::string replacement =
+      "            ctx->pc = 0x" + hex_pc + "u;\n"
+      "            return;\n";
+
+  std::size_t patched = 0;
+  std::error_code ec;
+  for (const auto& entry : fs::directory_iterator(chunks_dir, ec))
+  {
+    if (ec || !entry.is_regular_file(ec) || entry.path().extension() != ".c")
+      continue;
+
+    std::string text;
+    {
+      std::ifstream in(entry.path());
+      if (!in)
+        continue;
+      text.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+
+    std::size_t pos = 0;
+    std::size_t file_hits = 0;
+    while ((pos = text.find(needle, pos)) != std::string::npos)
+    {
+      text.replace(pos, needle.size(), replacement);
+      pos += replacement.size();
+      ++file_hits;
+    }
+
+    if (file_hits > 0)
+    {
+      std::ofstream out(entry.path(), std::ios::trunc);
+      if (out)
+      {
+        out.write(text.data(), static_cast<std::streamsize>(text.size()));
+        if (out.good())
+          patched += file_hits;
+      }
+    }
+  }
+  return patched;
+}
+
+bool BuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
+                       const fs::path& game_dir, std::string_view disc_id,
+                       bool skip_recomp, bool force, std::string* error)
 {
   if (skip_recomp)
-    return;
+    return true;
 
+  constexpr std::string_view kNativeBuildProfile = "smg2-native-v3-O2-thinlto-2048-idleopt";
   std::error_code ec;
   const std::string disc_id_str(disc_id);
   const std::string mod_name = ModuleLibraryName(disc_id_str);
   const fs::path dest_dir = data_dir / "StaticRecompModules";
   const fs::path dest_mod = dest_dir / mod_name;
-  if (fs::is_regular_file(dest_mod, ec) || fs::is_regular_file(exe_dir / mod_name, ec))
-    return;
+  const fs::path stamp_file = dest_dir / ("g" + disc_id_str + "_recomp.stamp");
+  if (!force)
+  {
+    if (fs::is_regular_file(exe_dir / mod_name, ec))
+      return true;
+    if (fs::is_regular_file(dest_mod, ec) && ReadTrimmedFile(stamp_file) == kNativeBuildProfile)
+      return true;
+  }
+
+  const fs::path log_file = data_dir / "Logs" / "static_recomp_build.log";
+  auto fail = [&](std::string_view reason) {
+    if (error)
+      *error = std::string(reason) + " (see " + log_file.string() + ")";
+    return false;
+  };
 
 #if defined(_WIN32)
   const fs::path dolrecomp_exe = exe_dir / "dolrecomp.exe";
@@ -909,13 +997,12 @@ void TryBuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
   const fs::path abi_dir = sdk_root / "StaticRecomp";
   if (!fs::is_regular_file(dolrecomp_exe, ec) || !fs::is_directory(tpl_dir, ec) ||
       !fs::is_directory(gx_dir, ec) || !fs::is_directory(abi_dir, ec))
-    return;
+    return fail("missing bundled dolrecomp or recomp-sdk files");
 
   const fs::path recomp_tmp = data_dir / "Cache" / "recomp";
   const fs::path gen_root = recomp_tmp / "gen";
   const fs::path build_dir = recomp_tmp / "build";
   const fs::path obj_dir = build_dir / "obj";
-  const fs::path log_file = data_dir / "Logs" / "static_recomp_build.log";
   fs::remove_all(recomp_tmp, ec);
   fs::create_directories(gen_root, ec);
   fs::create_directories(obj_dir, ec);
@@ -928,13 +1015,13 @@ void TryBuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
   const std::string dol_str = (game_dir / "sys" / "main.dol").string();
   const std::string jobs_str = std::to_string(num_workers);
 
-  SetEnvVar("DOLRECOMP_C_CHUNK_INSTRUCTIONS", "1024");
+  SetEnvVar("DOLRECOMP_C_CHUNK_INSTRUCTIONS", "2048");
   EmitProgress(0.72, "Lifting Super Mario Galaxy 2 DOL to C (DolRecomp Broadway)...");
   const std::string c_lift_cmd = "\"" + dolrecomp_exe.string() +
                                  "\" --backend=c --cpu broadway -j" + jobs_str + " \"" +
                                  dol_str + "\" " + disc_id_str + " \"" + gen_root.string() + "\"";
   if (!RunLoggedCommand(c_lift_cmd, exe_dir, log_file, false))
-    return;
+    return fail("dolrecomp DOL-to-C lift failed");
 
   fs::path gen_dir = gen_root / (disc_id_str + "_generated");
   std::string stem = disc_id_str;
@@ -948,7 +1035,7 @@ void TryBuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
   if (!fs::is_regular_file(emitted_header, ec))
   {
     AppendLogLine(log_file, "missing emitted header: " + emitted_header.string());
-    return;
+    return fail("missing emitted generated header");
   }
   const fs::path normalized_header = gen_dir / "generated.h";
   if (emitted_header != normalized_header)
@@ -957,7 +1044,7 @@ void TryBuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
     if (ec)
     {
       AppendLogLine(log_file, "failed to copy generated.h: " + ec.message());
-      return;
+      return fail("failed to copy generated.h");
     }
   }
 
@@ -966,7 +1053,7 @@ void TryBuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
   if (ec)
   {
     AppendLogLine(log_file, "failed to copy main.dol: " + ec.message());
-    return;
+    return fail("failed to copy main.dol");
   }
 
   const fs::path emitted_smc = gen_dir / (stem + "_smc.txt");
@@ -981,17 +1068,27 @@ void TryBuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
     std::ofstream{normalized_smc};
   }
 
+  const std::uint32_t idle_pc =
+      DetectSdkIdlePc(game_dir / "sys" / "main.dol").value_or(DefaultIdlePcForDiscId(disc_id_str));
+  const std::size_t patched_idle_sites = PatchIdleLoopEarlyReturn(gen_dir / "chunks", idle_pc);
+  {
+    std::ostringstream oss;
+    oss << "idle-loop early-return patched: " << patched_idle_sites << " site(s) for 0x"
+        << std::uppercase << std::hex << std::setw(8) << std::setfill('0') << idle_pc;
+    AppendLogLine(log_file, oss.str());
+  }
+
   std::string table_err;
   if (!GenerateModuleTables(normalized_header, normalized_smc, gen_dol,
                             build_dir / "module_tables.inc", &table_err))
   {
     AppendLogLine(log_file, "GenerateModuleTables failed: " + table_err);
-    return;
+    return fail("GenerateModuleTables failed: " + table_err);
   }
 
   const auto zig_exe = EnsurePortableZig(data_dir, log_file);
   if (!zig_exe)
-    return;
+    return fail("portable C compiler (Zig 0.14.0) unavailable; check internet connection");
 
   const fs::path zig_local_cache = data_dir / "Cache" / "zig-cache";
   fs::create_directories(zig_local_cache, ec);
@@ -1019,7 +1116,6 @@ void TryBuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
   {
     sources.push_back(gx_dir / "src" / "core" / gx_src);
   }
-  const std::size_t runtime_source_count = sources.size();
 
   std::vector<fs::path> chunk_sources;
   for (const auto& entry : fs::directory_iterator(gen_dir / "chunks", ec))
@@ -1032,10 +1128,13 @@ void TryBuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
   if (chunk_sources.empty())
   {
     AppendLogLine(log_file, "no generated chunk C files found");
-    return;
+    return fail("no generated chunk C files found");
   }
 
-  std::string base_flags = "-std=c11 -g0 -fno-sanitize=undefined -ffp-contract=off -fno-fast-math -fvisibility=hidden";
+  std::string base_flags =
+      "-std=c11 -O2 -flto=thin -g0 -fomit-frame-pointer -fno-sanitize=undefined "
+      "-ffp-contract=off -fno-fast-math -fvisibility=hidden "
+      "-DDOLRECOMP_C_LOOP_CYCLE_BUDGET=2048 -DDOLRECOMP_C_MAX_CALL_DEPTH=64";
 #if !defined(_WIN32)
   base_flags += " -fPIC";
 #endif
@@ -1074,9 +1173,8 @@ void TryBuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
       if (idx >= total)
         return;
 
-      const char* opt_flag = (idx < runtime_source_count) ? "-O2 " : "-Oz ";
       const fs::path job_log = obj_dir / ("job_" + std::to_string(idx) + ".log");
-      const std::string cmd = "\"" + zig_exe->string() + "\" cc " + opt_flag + base_flags +
+      const std::string cmd = "\"" + zig_exe->string() + "\" cc " + base_flags +
                               " -c \"" + sources[idx].generic_string() + "\" -o \"" +
                               objects[idx].generic_string() + "\"";
       if (!RunLoggedCommand(cmd, build_dir, job_log, false))
@@ -1114,7 +1212,7 @@ void TryBuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
     t.join();
 
   if (failed.load())
-    return;
+    return fail("C compilation failed for generated static-recomp objects");
 
   const fs::path rsp_file = build_dir / "objects.rsp";
   {
@@ -1122,7 +1220,7 @@ void TryBuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
     if (!rsp)
     {
       AppendLogLine(log_file, "cannot write objects.rsp");
-      return;
+      return fail("cannot write objects.rsp");
     }
     for (const fs::path& obj : objects)
       rsp << '"' << obj.generic_string() << "\"\n";
@@ -1130,7 +1228,7 @@ void TryBuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
 
   EmitProgress(0.96, "Linking Super Mario Galaxy 2 native module...");
   const fs::path built_mod = build_dir / mod_name;
-  std::string link_cmd = "\"" + zig_exe->string() + "\" cc -shared -O2 @\"" +
+  std::string link_cmd = "\"" + zig_exe->string() + "\" cc -shared -O2 -flto=thin @\"" +
                          rsp_file.generic_string() + "\" -o \"" +
                          built_mod.generic_string() + "\"";
 #if defined(__linux__)
@@ -1139,17 +1237,23 @@ void TryBuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
   link_cmd += " -lm";
 #endif
   if (!RunLoggedCommand(link_cmd, build_dir, log_file, true))
-    return;
+    return fail("native module link failed");
 
-  if (fs::is_regular_file(built_mod, ec))
+  if (!fs::is_regular_file(built_mod, ec))
+    return fail("linked native module missing");
+
+  fs::copy_file(built_mod, dest_mod, fs::copy_options::overwrite_existing, ec);
+  if (ec || !fs::is_regular_file(dest_mod, ec))
+    return fail("failed to copy linked native module into StaticRecompModules");
+
   {
-    fs::copy_file(built_mod, dest_mod, fs::copy_options::overwrite_existing, ec);
-    if (!ec)
-    {
-      fs::remove_all(recomp_tmp, ec);
-      EmitProgress(0.98, "Native static-recomp module ready");
-    }
+    std::ofstream stamp_out(stamp_file, std::ios::trunc);
+    if (stamp_out)
+      stamp_out << kNativeBuildProfile << '\n';
   }
+  fs::remove_all(recomp_tmp, ec);
+  EmitProgress(0.98, "Native static-recomp module ready");
+  return true;
 }
 
 void PrintUsage()
@@ -1223,7 +1327,12 @@ int main(int argc, char** argv)
       WriteGameSettings(data_dir, game_dir / "sys" / "main.dol", *existing_disc_id);
       EnsureWiiDolphinIni(data_dir);
       EnsureDefaultControllerConfig(data_dir);
-      TryBuildStaticModule(exe_dir, data_dir, game_dir, *existing_disc_id, skip_recomp);
+      std::string build_err;
+      if (!BuildStaticModule(exe_dir, data_dir, game_dir, *existing_disc_id, skip_recomp, false, &build_err))
+      {
+        std::cerr << "Native static recompilation failed: " << build_err << '\n';
+        return 1;
+      }
       EmitProgress(1.0, "Already set up");
       return 0;
     }
@@ -1250,7 +1359,12 @@ int main(int argc, char** argv)
       WriteGameSettings(data_dir, game_dir / "sys" / "main.dol", *existing_disc_id);
       EnsureWiiDolphinIni(data_dir);
       EnsureDefaultControllerConfig(data_dir);
-      TryBuildStaticModule(exe_dir, data_dir, game_dir, *existing_disc_id, skip_recomp);
+      std::string build_err;
+      if (!BuildStaticModule(exe_dir, data_dir, game_dir, *existing_disc_id, skip_recomp, false, &build_err))
+      {
+        std::cerr << "Native static recompilation failed: " << build_err << '\n';
+        return 1;
+      }
       EmitProgress(1.0, "Already set up");
       return 0;
     }
@@ -1357,7 +1471,12 @@ int main(int argc, char** argv)
   WriteGameSettings(data_dir, game_dir / "sys" / "main.dol", *verified_disc_id);
   EnsureWiiDolphinIni(data_dir);
   EnsureDefaultControllerConfig(data_dir);
-  TryBuildStaticModule(exe_dir, data_dir, game_dir, *verified_disc_id, skip_recomp);
+  std::string build_err;
+  if (!BuildStaticModule(exe_dir, data_dir, game_dir, *verified_disc_id, skip_recomp, force, &build_err))
+  {
+    std::cerr << "Native static recompilation failed: " << build_err << '\n';
+    return 1;
+  }
   EmitProgress(1.0, "Super Mario Galaxy 2 ready");
   return 0;
 }

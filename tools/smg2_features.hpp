@@ -82,7 +82,7 @@ inline constexpr int kMaxAutosaveSlots = 10;
 struct Smg2Settings {
   int audio_volume = 100;                  // [Audio] volume (0..100)
   std::string aspect_ratio = "auto";       // [Display] aspect_ratio (auto|16:9|4:3|21:9|32:9|stretch)
-  bool vsync = true;                       // [Display] vsync (default true)
+  bool vsync = false;                      // [Display] vsync (default false to prevent FIFO half-refresh pacing drops)
   int anisotropy = 16;                     // [Display] anisotropy (1|2|4|8|16, default 16)
   int msaa = 1;                            // [Display] msaa (1|2|4|8, default 1)
   bool show_fps = false;                   // [Display] show_fps (default false)
@@ -512,14 +512,18 @@ inline void ApplyDisplayAndPacingSettings(const Smg2Settings& raw_settings, bool
       Config::SetCurrent(info, value);
   };
 
-  // Lock 59.94 Hz physics pacing and smooth Cubeb audio.
+  // Lock 59.94 Hz physics pacing, smooth audio, and open-area Vulkan readback.
   set_both(Config::MAIN_FAST_DISC_SPEED, false);
   set_both(Config::MAIN_EMULATION_SPEED, 1.0f);
   set_both(Config::MAIN_SYNC_ON_SKIP_IDLE, true);
   set_both(Config::MAIN_PRECISION_FRAME_TIMING, true);
   set_both(Config::MAIN_AUDIO_FILL_GAPS, true);
-  set_both(Config::MAIN_AUDIO_PRESERVE_PITCH, true);
+  set_both(Config::MAIN_AUDIO_PRESERVE_PITCH, false);
+  set_both(Config::MAIN_AUDIO_BUFFER_SIZE, 100);
   set_both(Config::GFX_HACK_IMMEDIATE_XFB, false);
+  set_both(Config::GFX_HACK_EFB_ACCESS_TILE_SIZE, 0);
+  set_both(Config::GFX_SHADER_COMPILER_THREADS, 2);
+  set_both(Config::GFX_SHADER_PRECOMPILER_THREADS, -1);
 
   // Aspect ratio & Wii widescreen flag.
   if (s.aspect_ratio == "16:9") {

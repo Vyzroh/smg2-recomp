@@ -130,15 +130,21 @@ def check_release_layout(
     return CheckResult("1. Release layout", True, str(release_dir)), release_dir
 
 
-def check_prepare(release_dir: Path, game_input: Path, data_dir: Path) -> CheckResult:
+def check_prepare(
+    release_dir: Path,
+    game_input: Path,
+    data_dir: Path,
+    module_src: Path | None = None,
+) -> CheckResult:
     exe = release_dir / _exe_name("SMG2RecompPrepare")
     cmd = [
         str(exe),
         "--data", str(data_dir),
         f"--game={game_input}",
-        "--skip-recomp",
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    if module_src is not None:
+        cmd.append("--skip-recomp")
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     if res.returncode != 0:
         return CheckResult("2. Prepare", False, f"Exit {res.returncode}: {res.stderr.strip()}")
     if "progress 1.000" not in res.stdout:
@@ -152,6 +158,13 @@ def check_prepare(release_dir: Path, game_input: Path, data_dir: Path) -> CheckR
     disc_id = boot_bin.read_bytes()[:6].decode("ascii", errors="replace")
     if disc_id not in SUPPORTED_IDLE_PCS:
         return CheckResult("2. Prepare", False, f"Unsupported Disc ID in sys/boot.bin: '{disc_id}'")
+
+    if module_src is not None:
+        mod_dir = data_dir / "StaticRecompModules"
+        mod_dir.mkdir(parents=True, exist_ok=True)
+        dst_name = f"g{disc_id}_recomp{module_src.suffix}"
+        shutil.copy2(module_src, mod_dir / dst_name)
+        (mod_dir / f"g{disc_id}_recomp.stamp").write_text("smg2-native-v3-O2-thinlto-2048-idleopt\n", encoding="utf-8")
 
     ini_path = data_dir / "GameSettings" / f"{disc_id}.ini"
     if not ini_path.is_file():
@@ -201,7 +214,7 @@ def check_control_presets(
             str(runner),
             "--game", str(data_dir / "Game"),
             "--user-dir", str(data_dir),
-            "--allow-interpreter",
+            "--require-module",
             "--headless",
             "--graphics", "Null",
             "--audio", "Null",
@@ -251,7 +264,7 @@ def check_netplay_loopback(
         str(runner),
         "--game", str(host_data / "Game"),
         "--user-dir", str(host_data),
-        "--allow-interpreter",
+        "--require-module",
         "--headless",
         "--graphics", "Null",
         "--audio", "Null",
@@ -263,7 +276,7 @@ def check_netplay_loopback(
         str(runner),
         "--game", str(guest_data / "Game"),
         "--user-dir", str(guest_data),
-        "--allow-interpreter",
+        "--require-module",
         "--headless",
         "--graphics", "Null",
         "--audio", "Null",
@@ -351,7 +364,7 @@ def check_achievements(
         str(runner),
         "--game", str(data_dir / "Game"),
         "--user-dir", str(data_dir),
-        "--allow-interpreter",
+        "--require-module",
         "--headless",
         "--graphics", "Null",
         "--audio", "Null",
@@ -386,6 +399,7 @@ def main() -> int:
     game_group.add_argument("--disc", type=Path, help="Path to SB4E01/SB4P01/SB4J01 disc image (.iso/.rvz/.wbfs)")
     game_group.add_argument("--game-dir", type=Path, help="Path to extracted SB4E01/SB4P01/SB4J01 folder")
 
+    parser.add_argument("--module", type=Path, default=None, help="Optional prebuilt static-recomp module to skip local compilation")
     parser.add_argument("--keep-temp", action="store_true", help="Keep temporary working directory")
     parser.add_argument("--timeout", type=float, default=35.0, help="Timeout per runner step (seconds)")
     args = parser.parse_args()
@@ -400,7 +414,7 @@ def main() -> int:
 
         if release_dir is not None:
             data_dir = work_dir / "data"
-            res2 = check_prepare(release_dir, game_input, data_dir)
+            res2 = check_prepare(release_dir, game_input, data_dir, args.module)
             results.append(res2)
 
             if res2.passed:
