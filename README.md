@@ -25,7 +25,7 @@ A native PC port and static recompilation of **Super Mario Galaxy 2** (**USA `SB
 2. Download the latest release for your OS from **[GitHub Releases](https://github.com/Vyzroh/smg2-recomp/releases/latest)** (or install it from RecompLauncher).
 3. During **Easy Setup**, select your dumped *Super Mario Galaxy 2* disc image (`.iso`, `.rvz`, `.wbfs`, `.gcz`, `.wia`) or extracted folder.
    - Setup runs **once** — after extraction finishes, click **Play** anytime without re-running setup.
-   - During first-time setup, RecompLauncher automatically downloads and caches a portable C compiler (`Cache/zig/`) and compiles your disc's `main.dol` into a pure native static-recomp module (`g<DISC_ID>_recomp`) — no Clang, CMake, Ninja, or Visual Studio required (requires internet during first-time setup or a pre-installed `zig`).
+   - During first-time setup, RecompLauncher automatically downloads and caches a portable C compiler (`Cache/zig/`) and compiles your disc's `main.dol` into a native static-recomp module (`g<DISC_ID>_recomp`) — no Clang, CMake, Ninja, or Visual Studio required (requires internet during first-time setup or a pre-installed `zig`).
 4. Customize **Display**, **Controls**, **Audio**, **Saves**, and **Multiplayer** directly in RecompLauncher's settings panel.
 
 ### Option 2: Standalone Release
@@ -147,6 +147,8 @@ python play.py
 ```
 
 `setup.py` builds the runtime and recompiler, extracts your disc locally into `work/game/`, recompiles `sys/main.dol` into a native module (`gSB4E01_recomp` / `gSB4P01_recomp` / `gSB4J01_recomp`), and stages a portable build in `dist/SMG2Recomp/`.
+
+The game will not start without a valid native module, and the recompiled `main.dol` code runs natively from it. Code the module does not cover (exception vectors, chunks that fail the self-modifying-code check, and a few instructions the recompiler does not model, such as DMA `mtspr` and cache ops) is still run by the bundled Dolphin JIT or interpreter.
 
 Run `SMG2RecompRunner --help` to see all available CLI flags (`--volume`, `--aspect`, `--vsync`, `--anisotropy`, `--msaa`, `--show-fps`, `--autosave`, `--resume-autosave`, `--controls`, `--netplay-menu`, etc.).
 

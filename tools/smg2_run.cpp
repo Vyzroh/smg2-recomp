@@ -489,8 +489,8 @@ int RunMain(int argc, char** argv) {
     else if (arg == "--headless")
       config.headless = true;
     else if (arg == "--allow-interpreter") {
-      std::cerr << "SMG2Recomp is a pure native static-recompilation port; "
-                   "--allow-interpreter / JIT64 fallback is not supported.\n";
+      std::cerr << "SMG2Recomp requires a native static-recompilation module; "
+                   "--allow-interpreter (running without a module) is not supported.\n";
       return 2;
     } else if (arg == "--require-module")
       require_module = true;

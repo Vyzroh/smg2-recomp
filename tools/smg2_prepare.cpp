@@ -786,10 +786,13 @@ bool RunLoggedCommand(const std::string& cmd_line, const fs::path& work_dir,
 #endif
 }
 
-// Pure native static-recompilation during Easy Setup using bundled dolrecomp,
+// Native static-recompilation during Easy Setup using bundled dolrecomp,
 // recomp-sdk/, and an auto-cached Zig 0.14.0 C compiler (no external Clang,
 // CMake, Ninja, Python, or Visual Studio required). Requires a valid native
-// module build to succeed; JIT64/interpreter fallback is disabled.
+// module build to succeed; running without a module is refused. (The
+// cpu_interpreter*.c sources linked below are per-instruction helpers the
+// generated code calls, not an interpreter loop. At runtime, code the module
+// does not cover still runs on RecompCore's Dolphin JIT/interpreter.)
 std::optional<fs::path> EnsurePortableZig(const fs::path& data_dir, const fs::path& log_file)
 {
   constexpr const char* kZigVersion = "0.14.0";
