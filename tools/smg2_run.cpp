@@ -14,6 +14,7 @@
 #include "netplay_session.hpp"
 #include "smg2_controls.hpp"
 #include "smg2_features.hpp"
+#include "smg2_module_profile.hpp"
 
 #include <rl_achievements.h>
 
@@ -188,6 +189,17 @@ fs::path ExecutableDirectory(const char* argv0) {
 #endif
   const fs::path exe = fs::weakly_canonical(argv0, ec);
   return ec ? fs::current_path() : exe.parent_path();
+}
+
+bool ModuleStampMatches(const fs::path& stamp_file) {
+  std::ifstream in(stamp_file);
+  std::string line;
+  if (!in || !std::getline(in, line))
+    return false;
+  while (!line.empty() && (line.back() == '\r' || line.back() == ' ' ||
+                           line.back() == '\t'))
+    line.pop_back();
+  return line == smg2::kNativeModuleBuildProfile;
 }
 
 bool RunSiblingPrepare(const fs::path& exe_dir, const fs::path& user_dir,
@@ -489,8 +501,8 @@ int RunMain(int argc, char** argv) {
     else if (arg == "--headless")
       config.headless = true;
     else if (arg == "--allow-interpreter") {
-      std::cerr << "SMG2Recomp is a pure native static-recompilation port; "
-                   "--allow-interpreter / JIT64 fallback is not supported.\n";
+      std::cerr << "SMG2Recomp requires a native static-recompilation module; "
+                   "--allow-interpreter (running without a module) is not supported.\n";
       return 2;
     } else if (arg == "--require-module")
       require_module = true;
@@ -595,9 +607,31 @@ int RunMain(int argc, char** argv) {
           config.user_directory / "StaticRecompModules" / module_name;
       if (fs::is_regular_file(bundled))
         module_path = bundled;
-      else if (fs::is_regular_file(user_module))
-        module_path = user_module;
-      else {
+      else if (fs::is_regular_file(user_module)) {
+        // A module from an older install (missing or different build stamp)
+        // was compiled with older codegen/flags; rebuild it so upgrading
+        // players get the current native build. If the rebuild fails (for
+        // example offline with no cached compiler), keep the old module.
+        const auto stamp_file = config.user_directory / "StaticRecompModules" /
+                                ("g" + inspected.metadata->disc_id + "_recomp.stamp");
+        if (!ModuleStampMatches(stamp_file)) {
+          std::cout << "Native static-recomp module (" << module_name
+                    << ") is from an older version; rebuilding with "
+                       "SMG2RecompPrepare...\n"
+                    << std::flush;
+          if (!RunSiblingPrepare(executable_directory, config.user_directory,
+                                 config.game_root) ||
+              !ModuleStampMatches(stamp_file)) {
+            std::cerr << "warning: native module rebuild failed; using the "
+                         "existing module (see "
+                      << (config.user_directory / "Logs" /
+                          "static_recomp_build.log")
+                      << ")\n";
+          }
+        }
+        if (fs::is_regular_file(user_module))
+          module_path = user_module;
+      } else {
         std::cout << "Native static-recomp module (" << module_name
                   << ") not found; running SMG2RecompPrepare...\n"
                   << std::flush;
@@ -727,7 +761,7 @@ int RunMain(int argc, char** argv) {
   const int effective_native_backup_slots = smg2_settings.native_backup_slots;
 
   // Initialize Recomp Achievements for Wii (safe no-op outside RecompLauncher).
-  rl_ach_set_info("smg2-recomp", "0.1.0");
+  rl_ach_set_info("smg2-recomp", SMG2_VERSION);
   const int ach_connected = rl_ach_init("wii", ReadWiiRam, nullptr);
   if (config.load_state_path)
     rl_ach_casual("savestate");

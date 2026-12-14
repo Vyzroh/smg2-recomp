@@ -4,7 +4,7 @@
 // Fixes & enhancements over upstream ModernGekko netplay_session.cpp:
 // - Uses SMG2 Wii Remote + Nunchuk (P1 Mario) + Co-Star Luma (P2) control
 //   presets instead of sideways Wii Remote defaults.
-// - Always requires StaticRecomp with the native game module (pure native port).
+// - Always requires StaticRecomp with the native game module (no module-less mode).
 // - Adds --netplay-menu ImGui Host/Join dialog for RecompLauncher users.
 // - Supports SMG2_NETPLAY_AUTO_START for automated 2-instance UDP loopback tests
 //   (waits until local player's game_status == SameGame before SetReady(true)).
