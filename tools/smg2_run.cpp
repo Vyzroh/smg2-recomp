@@ -727,7 +727,7 @@ int RunMain(int argc, char** argv) {
   const int effective_native_backup_slots = smg2_settings.native_backup_slots;
 
   // Initialize Recomp Achievements for Wii (safe no-op outside RecompLauncher).
-  rl_ach_set_info("smg2-recomp", "0.1.0");
+  rl_ach_set_info("smg2-recomp", SMG2_VERSION);
   const int ach_connected = rl_ach_init("wii", ReadWiiRam, nullptr);
   if (config.load_state_path)
     rl_ach_casual("savestate");

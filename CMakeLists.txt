@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
-project(SMG2Recomp LANGUAGES C CXX)
+# Single source of truth for the release version: the top-level VERSION file.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" SMG2_VERSION LIMIT_COUNT 1)
+string(STRIP "${SMG2_VERSION}" SMG2_VERSION)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+project(SMG2Recomp VERSION ${SMG2_VERSION} LANGUAGES C CXX)
 
 # Keep all binaries (SMG2Recomp, SMG2RecompRunner, SMG2RecompPrepare,
 # moderngekko-port, dolrecomp) and Sys/ together in the top of the build dir.
@@ -79,7 +83,8 @@ target_compile_definitions(smg2-runner PRIVATE
   MODERNGEKKO_RUNNER_NAME="${MODERNGEKKO_RUNNER_OUTPUT_NAME}"
   MODERNGEKKO_USER_DIRECTORY_NAME="${MODERNGEKKO_USER_DIRECTORY_NAME}"
   MODERNGEKKO_DEFAULT_WINDOW_TITLE="${MODERNGEKKO_DEFAULT_WINDOW_TITLE}"
-  MODERNGEKKO_PORTABLE_DEFAULT_GAME=1)
+  MODERNGEKKO_PORTABLE_DEFAULT_GAME=1
+  SMG2_VERSION="${SMG2_VERSION}")
 if(CMAKE_SIZEOF_VOID_P EQUAL 8)
   target_compile_definitions(smg2-runner PRIVATE _ARCH_64=1)
 else()

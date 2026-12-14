@@ -12,7 +12,8 @@ portable binaries (`SMG2Recomp`, `SMG2RecompRunner`, `SMG2RecompPrepare`,
 extracted `Game/`, compiled game module (`gSB4*01_recomp.*`), or `recompdata/`.
 
 Usage:
-    python tools/package_release.py --version 0.1.0
+    python tools/package_release.py              # version from VERSION file
+    python tools/package_release.py --version 0.1.1
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ import fnmatch
 import hashlib
 import json
 import platform
+import sys
 import tarfile
 import urllib.request
 import zipfile
@@ -30,6 +32,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 BUILD_DIR = REPO_ROOT / "build" / "mg"
 DIST_DIR = REPO_ROOT / "dist"
 MANIFEST_PATH = REPO_ROOT / "recomplauncher.json"
+VERSION_PATH = REPO_ROOT / "VERSION"
 SCHEMA_URLS = (
     "https://raw.githubusercontent.com/elripalda/RecompLauncher/main/docs/recomplauncher.schema.json",
     "https://recomplauncher.com/schema/recomplauncher.json",
@@ -98,6 +101,13 @@ def audit_archive_entries(entries: list[str]) -> None:
     print(f"  Audit check : PASS ({len(entries)} files, zero game data)")
 
 
+def read_version() -> str:
+    ver = VERSION_PATH.read_text(encoding="utf-8").strip().lstrip("v")
+    if not ver:
+        raise ValueError(f"{VERSION_PATH} is empty")
+    return ver
+
+
 def collect_release_files() -> list[tuple[Path, str]]:
     exe = ".exe" if platform.system() == "Windows" else ""
     files: list[tuple[Path, str]] = [
@@ -162,9 +172,22 @@ def sha256_file(path: Path) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Package a clean RecompLauncher release archive.")
-    ap.add_argument("--version", required=True, help="Release version (e.g. 0.1.0)")
+    ap.add_argument(
+        "--version",
+        default=None,
+        help="Release version (defaults to the VERSION file; must match it if given)",
+    )
     ap.add_argument("--skip-schema", action="store_true", help="Skip online JSON schema check")
     args = ap.parse_args()
+
+    ver = read_version()
+    if args.version is not None and args.version.lstrip("v") != ver:
+        print(
+            f"error: --version {args.version} does not match VERSION file ({ver}). "
+            "Bump VERSION instead of passing a different label.",
+            file=sys.stderr,
+        )
+        return 1
 
     print("==> Validating recomplauncher.json")
     validate_manifest(skip_remote_schema=args.skip_schema)
@@ -173,7 +196,6 @@ def main() -> int:
     audit_archive_entries([arc for _, arc in files])
 
     DIST_DIR.mkdir(parents=True, exist_ok=True)
-    ver = args.version.lstrip("v")
     sys_name = platform.system()
     arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
 

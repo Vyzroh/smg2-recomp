@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version label (e.g. 0.1.0)'
+        description: 'Release version label (blank = use the VERSION file)'
         required: false
-        default: '0.1.0'
+        default: ''
         type: string
       build_linux:
         description: 'Build Linux x64 release archive'
@@ -152,10 +152,12 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
+          # The VERSION file is the single source of truth; a tag or manual
+          # label must agree with it (package_release.py fails otherwise).
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="${INPUT_VERSION:-0.1.0}"
+            VERSION="${INPUT_VERSION:-$(tr -d '[:space:]' < VERSION)}"
             VERSION="${VERSION#v}"
           fi
           PY_BIN=$(command -v python3 >/dev/null 2>&1 && python3 -c "import sys" >/dev/null 2>&1 && echo python3 || echo python)
