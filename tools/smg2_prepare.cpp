@@ -1054,6 +1054,10 @@ bool BuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
   const std::string jobs_str = std::to_string(num_workers);
 
   SetEnvVar("DOLRECOMP_C_CHUNK_INSTRUCTIONS", "2048");
+  // Chunks of the original DOL text (sections 0 and 1) call each other
+  // directly; the Home Menu and vector code in later slots still go through
+  // the dispatcher, which checks that the code is loaded.
+  SetEnvVar("DOLRECOMP_C_DIRECT_CALLS", "0,1");
   EmitProgress(0.72, "Lifting Super Mario Galaxy 2 DOL to C (DolRecomp Broadway)...");
   const std::string c_lift_cmd = "\"" + dolrecomp_exe.string() +
                                  "\" --backend=c --cpu broadway -j" + jobs_str + " \"" +

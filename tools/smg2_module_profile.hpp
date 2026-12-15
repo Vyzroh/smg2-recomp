@@ -7,5 +7,5 @@
 // upgrading players get the new build instead of keeping a stale one.
 namespace smg2 {
 inline constexpr const char* kNativeModuleBuildProfile =
-    "smg2-native-v4-O2-thinlto-2048-idleopt-fullcode";
+    "smg2-native-v5-O2-thinlto-2048-idleopt-fullcode-directcalls";
 }  // namespace smg2

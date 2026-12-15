@@ -127,7 +127,7 @@ void Usage() {
                "       [--controls <auto|gamepad-stick|gamepad-gyro|kbm>]\n"
                "       [--co-star | --single-player] [--auto-controllers]\n"
                "       [--mods <directory>] [--no-mods]\n"
-               "       [--wayland] [-X11] [--headless] [--require-module]\n"
+               "       [--wayland] [-X11] [--headless] [--require-module] [--fifo-playback <log.dff>]\n"
                "       [--cache-affinity | --no-cache-affinity]\n"
                "       [--netplay-menu | --netplay-host | --netplay-join <host>] [--netplay-port <port>]\n"
                "       [--nickname <name>] [--buffer <auto|1-20>] [--controller <device>]...\n"
@@ -498,6 +498,11 @@ int RunMain(int argc, char** argv) {
       no_autosave_flag = true;
     else if (arg == "--automation-dir")
       config.automation.directory = value("--automation-dir");
+    else if (arg == "--fifo-playback") {
+      // Renderer reference: play a .dff in Dolphin and dump each frame.
+      config.fifo_playback_path = StringToPath(value("--fifo-playback"));
+      no_autosave_flag = true;
+    }
     else if (arg == "--headless")
       config.headless = true;
     else if (arg == "--allow-interpreter") {

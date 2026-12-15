@@ -325,6 +325,8 @@ def recompile_game_module(game_dir: Path, disc_id: str, toolchain: str, opt_leve
     ]
     if toolchain != "auto":
         cmd += ["--toolchain", toolchain]
+    # Same as SMG2RecompPrepare: direct calls between chunks of DOL text 0 and 1.
+    os.environ["DOLRECOMP_C_DIRECT_CALLS"] = "0,1"
     run_in_build_env([cmd])
 
     suffix = ".dll" if platform.system() == "Windows" else (".dylib" if platform.system() == "Darwin" else ".so")
