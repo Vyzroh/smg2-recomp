@@ -1,6 +1,7 @@
 [submodule "lib/ModernGekko"]
 	path = lib/ModernGekko
-	url = https://github.com/ExpansionPak/ModernGekko.git
+	url = https://github.com/Vyzroh/ModernGekko.git
+	branch = smg2-native
 [submodule "lib/RecompAchievements"]
 	path = lib/RecompAchievements
 	url = https://github.com/elripalda/RecompAchievements.git

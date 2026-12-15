@@ -33,6 +33,12 @@ if(NOT MODERNGEKKO_GAME_SETTINGS_OVERRIDE)
       CACHE FILEPATH "")
 endif()
 
+# Release builds carry no PowerPC JIT or interpreter: every game instruction runs
+# as recompiled native code, and code the module lacks stops the game with a
+# report instead of being emulated. Configure with -DRECOMPCORE_NATIVE_ONLY=OFF
+# to get the emulating core back for measuring a new disc or module.
+set(RECOMPCORE_NATIVE_ONLY ON CACHE BOOL "Build the CPU core without the PowerPC JIT or interpreter")
+
 add_subdirectory(lib/ModernGekko)
 
 # Recomp Achievements SDK (no-op outside RecompLauncher; zero external accounts).

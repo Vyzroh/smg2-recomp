@@ -71,6 +71,9 @@ jobs:
             smg2-prepare \
             dolrecomp
 
+      - name: Check that no PowerPC JIT or interpreter is linked
+        run: python3 tools/check_native_only.py build/mg/SMG2RecompRunner
+
       - name: Show sccache hit statistics
         if: always()
         run: sccache --show-stats

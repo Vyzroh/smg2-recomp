@@ -5,6 +5,7 @@
 
 #include "moderngekko/game.hpp"
 #include "smg2_controls.hpp"
+#include "smg2_module_image.hpp"
 #include "smg2_module_profile.hpp"
 
 #include "DiscIO/DiscExtractor.h"
@@ -961,6 +962,32 @@ std::size_t PatchIdleLoopEarlyReturn(const fs::path& chunks_dir, std::uint32_t i
   return patched;
 }
 
+// Writes the DOL that gets lifted: main.dol plus the exception handlers and the
+// Home Menu module (see smg2_module_image.hpp).
+bool WriteModuleImage(const fs::path& game_dir, std::string_view disc_id, const fs::path& out_path,
+                      std::string* error)
+{
+  const auto read = [](const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    return smg2::Bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+  const fs::path module_data = game_dir / "files" / "ModuleData";
+  smg2::Bytes image;
+  if (!smg2::BuildModuleImage(disc_id, read(game_dir / "sys" / "main.dol"),
+                              read(module_data / "HomeButtonMenuWrapperRSO.rso"),
+                              read(module_data / "product.sel"), &image, error))
+    return false;
+  std::ofstream out(out_path, std::ios::binary | std::ios::trunc);
+  out.write(reinterpret_cast<const char*>(image.data()),
+            static_cast<std::streamsize>(image.size()));
+  if (!out.flush())
+  {
+    *error = "cannot write " + out_path.string();
+    return false;
+  }
+  return true;
+}
+
 bool BuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
                        const fs::path& game_dir, std::string_view disc_id,
                        bool skip_recomp, bool force, std::string* error)
@@ -1016,7 +1043,14 @@ bool BuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
   const unsigned int hw = std::thread::hardware_concurrency();
   const std::size_t num_workers = std::clamp<std::size_t>(hw ? hw : 4, 1, 16);
 
-  const std::string dol_str = (game_dir / "sys" / "main.dol").string();
+  const fs::path image_path = recomp_tmp / "image.dol";
+  std::string image_err;
+  if (!WriteModuleImage(game_dir, disc_id, image_path, &image_err))
+  {
+    AppendLogLine(log_file, image_err);
+    return fail(image_err);
+  }
+  const std::string dol_str = image_path.string();
   const std::string jobs_str = std::to_string(num_workers);
 
   SetEnvVar("DOLRECOMP_C_CHUNK_INSTRUCTIONS", "2048");
@@ -1053,7 +1087,7 @@ bool BuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
   }
 
   const fs::path gen_dol = gen_dir / "main.dol";
-  fs::copy_file(game_dir / "sys" / "main.dol", gen_dol, fs::copy_options::overwrite_existing, ec);
+  fs::copy_file(image_path, gen_dol, fs::copy_options::overwrite_existing, ec);
   if (ec)
   {
     AppendLogLine(log_file, "failed to copy main.dol: " + ec.message());
@@ -1263,7 +1297,8 @@ bool BuildStaticModule(const fs::path& exe_dir, const fs::path& data_dir,
 void PrintUsage()
 {
   std::cerr << "usage: SMG2RecompPrepare --data <recompdata-dir> [--game=<disc-or-folder>] "
-               "[--force] [--skip-recomp]\n";
+               "[--force] [--skip-recomp]\n"
+               "       SMG2RecompPrepare --emit-module-image <game-dir> <out.dol>\n";
 }
 }  // namespace
 
@@ -1274,6 +1309,21 @@ int main(int argc, char** argv)
   fs::path source_path;
   bool force = false;
   bool skip_recomp = false;
+
+  if (argc == 4 && std::string_view(argv[1]) == "--emit-module-image")
+  {
+    std::string image_error;
+    std::string disc_id(6, '\0');
+    std::ifstream boot(fs::path(argv[2]) / "sys" / "boot.bin", std::ios::binary);
+    if (!boot.read(disc_id.data(), 6) || !IsSupportedDiscId(disc_id))
+      image_error = "not a Super Mario Galaxy 2 folder";
+    if (!image_error.empty() || !WriteModuleImage(argv[2], disc_id, argv[3], &image_error))
+    {
+      std::cerr << image_error << '\n';
+      return 1;
+    }
+    return 0;
+  }
 
   if (const char* env_data = std::getenv("RECOMPLAUNCHER_DATA"); env_data && *env_data)
     data_dir = env_data;

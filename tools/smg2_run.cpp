@@ -611,9 +611,12 @@ int RunMain(int argc, char** argv) {
         // A module from an older install (missing or different build stamp)
         // was compiled with older codegen/flags; rebuild it so upgrading
         // players get the current native build. If the rebuild fails (for
-        // example offline with no cached compiler), keep the old module.
+        // example offline with no cached compiler), refuse the old module:
+        // it lacks code the current build no longer emulates, so the game
+        // would stop at its first exception.
         const auto stamp_file = config.user_directory / "StaticRecompModules" /
                                 ("g" + inspected.metadata->disc_id + "_recomp.stamp");
+        bool current = true;
         if (!ModuleStampMatches(stamp_file)) {
           std::cout << "Native static-recomp module (" << module_name
                     << ") is from an older version; rebuilding with "
@@ -622,14 +625,12 @@ int RunMain(int argc, char** argv) {
           if (!RunSiblingPrepare(executable_directory, config.user_directory,
                                  config.game_root) ||
               !ModuleStampMatches(stamp_file)) {
-            std::cerr << "warning: native module rebuild failed; using the "
-                         "existing module (see "
-                      << (config.user_directory / "Logs" /
-                          "static_recomp_build.log")
-                      << ")\n";
+            std::cerr << "error: native module rebuild failed; the module "
+                         "from the older version cannot run on this one.\n";
+            current = false;
           }
         }
-        if (fs::is_regular_file(user_module))
+        if (current && fs::is_regular_file(user_module))
           module_path = user_module;
       } else {
         std::cout << "Native static-recomp module (" << module_name
@@ -738,6 +739,7 @@ int RunMain(int argc, char** argv) {
 
   const fs::path user_directory = config.user_directory;
   const bool headless = config.headless;
+  const bool automated = !config.automation.directory.empty();
   const bool initial_muted = config.audio.mute;
 
   int effective_autosave_seconds = 0;
@@ -866,6 +868,14 @@ int RunMain(int argc, char** argv) {
   rl_ach_shutdown();
   if (result.error) {
     std::cerr << "runtime failed: " << result.error->message << '\n';
+    if (!headless && !automated) {
+      const std::string text =
+          "Super Mario Galaxy 2 had to stop.\n\n" + result.error->message +
+          "\n\nPlease report this with the file " +
+          (user_directory / "Logs" / "static_recomp_report.json").string();
+      SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Super Mario Galaxy 2 Recompiled",
+                               text.c_str(), nullptr);
+    }
     return 1;
   }
   return 0;

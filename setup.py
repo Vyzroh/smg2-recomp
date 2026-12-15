@@ -301,10 +301,21 @@ def recompile_game_module(game_dir: Path, disc_id: str, toolchain: str, opt_leve
     exe = ".exe" if platform.system() == "Windows" else ""
     port = BUILD_MG / f"moderngekko-port{exe}"
     BUILD_MOD.mkdir(parents=True, exist_ok=True)
+    # The game runs more code than main.dol holds, so lift the extended image.
+    image_dir = REPO_ROOT / "work" / "module-image" / disc_id
+    (image_dir / "sys").mkdir(parents=True, exist_ok=True)
+    (image_dir / "files").mkdir(exist_ok=True)
+    shutil.copy2(game_dir / "sys" / "boot.bin", image_dir / "sys" / "boot.bin")
+    res = subprocess.run(
+        [str(BUILD_MG / f"SMG2RecompPrepare{exe}"), "--emit-module-image", str(game_dir), str(image_dir / "sys" / "main.dol")],
+        cwd=REPO_ROOT,
+    )
+    if res.returncode != 0:
+        raise RuntimeError("Could not build the module image.")
     cmd = [
         str(port),
         "build",
-        str(game_dir),
+        str(image_dir),
         "--backend",
         "c",
         "--opt-level",
