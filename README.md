@@ -160,6 +160,7 @@ Run `SMG2RecompRunner --help` to see all available CLI flags (`--volume`, `--asp
 
 - **[DolRecomp](https://github.com/ExpansionPak/DolRecomp)** — PowerPC Gekko static recompiler (`GPL-3.0`)
 - **[ModernGekko](https://github.com/ExpansionPak/ModernGekko)** & **[RecompCore](https://github.com/ExpansionPak/RecompCore)** — Native GameCube/Wii runtime (`GPL-3.0` / Dolphin `GPL-2.0+`)
+- This repository uses Vyzroh's forks of all three, on the `smg2-native` branch: [ModernGekko](https://github.com/Vyzroh/ModernGekko), [RecompCore](https://github.com/Vyzroh/RecompCore) and [DolRecomp](https://github.com/Vyzroh/DolRecomp). They add a CPU core with no PowerPC emulation, direct calls between recompiled functions, and tools for testing the native renderer. Each fork's README lists exactly how it differs from upstream.
 - **[GameCube Static Recomp Guide](https://github.com/Spaced1127/GameCube-Static-Recomp-Guide)** — Reference methodology for `StaticRecompIdlePC` and clean recompilation workflows
 
 Licensed under the **GNU General Public License v3.0** ([LICENSE](LICENSE)).
