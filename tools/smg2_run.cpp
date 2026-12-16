@@ -15,19 +15,32 @@
 #include "smg2_controls.hpp"
 #include "smg2_features.hpp"
 #include "smg2_module_profile.hpp"
+#include "smg2_prof.hpp"
 
 #include <rl_achievements.h>
 
+#include "Common/HookableEvent.h"
 #include "Common/StringUtil.h"
 #include "Core/Core.h"
+#include "Core/HW/GPFifo.h"
 #include "Core/HW/Memmap.h"
 #include "Core/System.h"
+#include "VideoCommon/BPMemory.h"
+#include "VideoCommon/AsyncRequests.h"
+#include "VideoCommon/EFBInterface.h"
+#include "VideoCommon/Fifo.h"
+#include "VideoCommon/FramebufferManager.h"
+#include "VideoCommon/OpcodeDecoding.h"
+#include "VideoCommon/PerformanceMetrics.h"
+#include "VideoCommon/VideoCommon.h"
+#include "VideoCommon/VideoEvents.h"
 
 #include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
@@ -49,6 +62,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <dlfcn.h>
 #endif
 
 namespace moderngekko::frontend {
@@ -115,6 +130,445 @@ std::uint32_t ReadWiiRam(std::uint32_t address, std::uint8_t* buffer,
   return 0;
 }
 
+struct GxLiveConfig {
+  std::uint32_t struct_size;
+  const char* window_title;
+  std::uint32_t window_width;
+  std::uint32_t window_height;
+  int vsync;
+  std::uint8_t* mem1;
+  std::uint32_t mem1_size;
+  std::uint8_t* mem2;
+  std::uint32_t mem2_size;
+};
+
+class GxLiveHost;
+
+// EFB peeks answered by gxlive when Dolphin's renderer is Null (its own
+// NullEFBInterface returns 0). gxlive returns the raw colour (a<<24 | r<<16 |
+// g<<8 | b) and Z24; the pixel format conversions below are
+// HardwareEFBInterface's. Pokes are not supported.
+class GxLiveEFBInterface final : public EFBInterfaceBase {
+public:
+  explicit GxLiveEFBInterface(GxLiveHost* host) : host_(host) {}
+  // SMG2_PEEK_COMPARE=<file>: Dolphin's renderer is on as well; every peek asks
+  // both, logs "kind x y dolphin gxlive" and returns Dolphin's value.
+  GxLiveEFBInterface(GxLiveHost* host, std::unique_ptr<EFBInterfaceBase> inner,
+                     std::FILE* log)
+      : host_(host), inner_(std::move(inner)), log_(log) {}
+
+  void ReinterpretPixelData(EFBReinterpretType) override {}
+  void PokeColor(u16 x, u16 y, u32 color) override;
+  void PokeDepth(u16 x, u16 y, u32 depth) override;
+
+protected:
+  u32 PeekColorInternal(u16 x, u16 y) override;
+  u32 PeekDepthInternal(u16 x, u16 y) override;
+
+private:
+  void NotePoke(const char* kind, u16 x, u16 y, u32 value);
+  // SMG2_PEEK_COMPARE_PROBE=1: after each game peek also compare a few fixed
+  // pixels (logged as "P x y dolphin gxlive ok") to find rasterisation
+  // differences at the screen edges.
+  void ProbeDepth();
+  // SMG2_PEEK_COMPARE_SYNC=1: let Dolphin's GPU thread consume the whole FIFO
+  // before it answers, so the reference has seen everything the game wrote
+  // (without it the answer depends on how far the GPU thread has got).
+  void DrainDolphinGpu() const {
+    if (!drain_gpu_)
+      return;
+    Core::System::GetInstance().GetFifo().FlushGpu();
+    if (std::getenv("SMG2_PEEK_COMPARE_INVALIDATE"))
+      AsyncRequests::GetInstance()->PushBlockingEvent(
+          [] { g_framebuffer_manager->InvalidatePeekCache(true); });
+  }
+
+  GxLiveHost* host_;
+  bool drain_gpu_ = std::getenv("SMG2_PEEK_COMPARE_SYNC") != nullptr;
+  bool probe_ = std::getenv("SMG2_PEEK_COMPARE_PROBE") != nullptr;
+  std::unique_ptr<EFBInterfaceBase> inner_;
+  std::FILE* log_ = nullptr;
+  unsigned long long compared_ = 0;
+  unsigned pokes_logged_ = 0;
+};
+
+class GxLiveHost final {
+public:
+  GxLiveHost() = default;
+  ~GxLiveHost() { Unload(); }
+
+  GxLiveHost(const GxLiveHost&) = delete;
+  GxLiveHost& operator=(const GxLiveHost&) = delete;
+
+  bool Load(const fs::path& dll_path) {
+    Unload();
+    std::error_code ec;
+    const fs::path abs_path = fs::absolute(dll_path, ec);
+    const fs::path& load_path = ec ? dll_path : abs_path;
+#if defined(_WIN32)
+    library_ = LoadLibraryExW(
+        load_path.c_str(), nullptr,
+        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    if (!library_) {
+      library_ = LoadLibraryExW(load_path.c_str(), nullptr,
+                                LOAD_WITH_ALTERED_SEARCH_PATH);
+    }
+    if (!library_) {
+      std::cerr << "gxcore: failed to load " << PathToString(load_path)
+                << " (error " << GetLastError() << ")\n";
+      return false;
+    }
+#else
+    library_ = dlopen(load_path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!library_) {
+      const char* err = dlerror();
+      std::cerr << "gxcore: failed to load " << PathToString(load_path) << ": "
+                << (err ? err : "unknown error") << '\n';
+      return false;
+    }
+#endif
+    if (!ResolveSymbol("gxlive_init", init_) ||
+        !ResolveSymbol("gxlive_write_fifo", write_fifo_) ||
+        !ResolveSymbol("gxlive_pump", pump_) ||
+        !ResolveSymbol("gxlive_frames_presented", frames_presented_) ||
+        !ResolveSymbol("gxlive_should_quit", should_quit_) ||
+        !ResolveSymbol("gxlive_last_error", last_error_) ||
+        !ResolveSymbol("gxlive_shutdown", shutdown_)) {
+      Unload();
+      return false;
+    }
+    // Optional: older gxlive.dll builds have no EFB peeks.
+    peek_color_ = ResolveOptional<PeekFn>("gxlive_peek_color");
+    peek_depth_ = ResolveOptional<PeekFn>("gxlive_peek_depth");
+    return true;
+  }
+
+  // True while gxlive answers EFB peeks (gxlive running, peek symbols found,
+  // Dolphin's renderer is Null).
+  bool PeeksRouted() const { return peeks_routed_; }
+  std::uint64_t FramesPresented() const {
+    return initialized_ && frames_presented_ ? frames_presented_() : 0;
+  }
+  bool PeekColor(u32 x, u32 y, u32* out) const {
+    return peeks_routed_ && peek_color_ && peek_color_(x, y, out) != 0;
+  }
+  bool PeekDepth(u32 x, u32 y, u32* out) const {
+    return peeks_routed_ && peek_depth_ && peek_depth_(x, y, out) != 0;
+  }
+
+  void Attach(moderngekko::Runtime* runtime, std::string window_title,
+              bool vsync) {
+    runtime_ = runtime;
+    window_title_ = std::move(window_title);
+    vsync_ = vsync;
+    state_hook_ = Core::AddOnStateChangedCallback(
+        [this](Core::State state) { OnStateChanged(state); });
+  }
+
+  void Detach() {
+    state_hook_ = {};
+    vi_hook_ = {};
+    Core::System::GetInstance().GetGPFifo().SetFifoTap(nullptr, nullptr);
+    runtime_ = nullptr;
+  }
+
+private:
+  using InitFn = int (*)(const GxLiveConfig*);
+  using WriteFifoFn = void (*)(const std::uint8_t*, std::uint32_t);
+  using PumpFn = void (*)();
+  using FramesPresentedFn = std::uint64_t (*)();
+  using ShouldQuitFn = int (*)();
+  using LastErrorFn = const char* (*)();
+  using ShutdownFn = void (*)();
+  using PeekFn = int (*)(std::uint32_t, std::uint32_t, std::uint32_t*);
+
+  template <typename Fn>
+  Fn ResolveOptional(const char* name) {
+#if defined(_WIN32)
+    return reinterpret_cast<Fn>(GetProcAddress(library_, name));
+#else
+    return reinterpret_cast<Fn>(dlsym(library_, name));
+#endif
+  }
+
+  static bool IsNullBackend(const std::string& name) {
+    std::string lower = name;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return lower == "null";
+  }
+
+  template <typename Fn>
+  bool ResolveSymbol(const char* name, Fn& out) {
+#if defined(_WIN32)
+    FARPROC proc = GetProcAddress(library_, name);
+#else
+    void* proc = dlsym(library_, name);
+#endif
+    if (!proc) {
+      std::cerr << "gxcore: missing required export '" << name << "'\n";
+      return false;
+    }
+    out = reinterpret_cast<Fn>(proc);
+    return true;
+  }
+
+  static void FifoTap(const u8* bytes, u32 size, void* user) {
+    auto* host = static_cast<GxLiveHost*>(user);
+    host->write_fifo_(bytes, size);
+  }
+
+  void ReportLastErrorOnce() {
+    if (error_reported_ || !last_error_)
+      return;
+    const char* err = last_error_();
+    if (err && *err) {
+      error_reported_ = true;
+      std::fprintf(stderr, "gxcore: %s\n", err);
+      std::fflush(stderr);
+    }
+  }
+
+  void OnStateChanged(Core::State state) {
+    if ((state == Core::State::Running || state == Core::State::Paused) &&
+        Core::IsCPUThread() && !initialized_ && !init_failed_) {
+      auto& system = Core::System::GetInstance();
+      auto& memory = system.GetMemory();
+      if (!memory.IsInitialized() || !memory.GetRAM())
+        return;
+
+      GxLiveConfig cfg{};
+      cfg.struct_size = static_cast<std::uint32_t>(sizeof(GxLiveConfig));
+      cfg.window_title = window_title_.c_str();
+      cfg.window_width = 0;
+      cfg.window_height = 0;
+      cfg.vsync = vsync_ ? 1 : 0;
+      cfg.mem1 = memory.GetRAM();
+      cfg.mem1_size = memory.GetRamSizeReal();
+      cfg.mem2 = memory.GetEXRAM();
+      cfg.mem2_size = cfg.mem2 ? memory.GetExRamSizeReal() : 0u;
+
+      const int ok = init_(&cfg);
+      ReportLastErrorOnce();
+      if (!ok) {
+        std::fprintf(stderr, "gxcore: gxlive_init failed\n");
+        std::fflush(stderr);
+        init_failed_ = true;
+        return;
+      }
+
+      initialized_ = true;
+      if (peek_color_ && peek_depth_ && runtime_ && !std::getenv("SMG2_NO_GXLIVE_PEEK") &&
+          g_efb_interface) {
+        const char* compare = std::getenv("SMG2_PEEK_COMPARE");
+        if (IsNullBackend(runtime_->GetConfig().graphics.backend)) {
+          g_efb_interface = std::make_unique<GxLiveEFBInterface>(this);
+          peeks_routed_ = true;
+          std::fprintf(stderr, "gxcore: EFB peeks are answered by gxlive\n");
+          std::fflush(stderr);
+        } else if (compare && *compare) {
+          std::FILE* log = std::fopen(compare, "w");
+          g_efb_interface = std::make_unique<GxLiveEFBInterface>(
+              this, std::move(g_efb_interface), log);
+          peeks_routed_ = true;
+          std::fprintf(stderr, "gxcore: EFB peeks: comparing Dolphin and gxlive (%s)\n", compare);
+          std::fflush(stderr);
+        }
+      }
+      // gxcore renders and Dolphin's renderer is Null: Dolphin's video thread
+      // only needs to keep CP/PE behaviour (FIFO pointers, breakpoints, draw
+      // done, tokens), so it skips vertex loading, XF, textures and EFB/XFB
+      // copies. SMG2_GXCORE_FULL_NULL=1 keeps the full Null path (A/B).
+      if (runtime_ && IsNullBackend(runtime_->GetConfig().graphics.backend) &&
+          !std::getenv("SMG2_GXCORE_FULL_NULL")) {
+        OpcodeDecoder::g_scan_only.store(true, std::memory_order_relaxed);
+        scan_only_ = true;
+        std::fprintf(stderr, "gxcore: Dolphin video runs scan-only (Null backend)\n");
+        std::fflush(stderr);
+      }
+      last_stats_time_ = std::chrono::steady_clock::now();
+      last_gx_frames_ = frames_presented_();
+      system.GetGPFifo().SetFifoTap(&GxLiveHost::FifoTap, this);
+      vi_hook_ = system.GetVideoEvents().vi_end_field_event.Register(
+          [this] { OnViField(); });
+    } else if (state == Core::State::Uninitialized && Core::IsCPUThread() &&
+               initialized_) {
+      auto& system = Core::System::GetInstance();
+      system.GetGPFifo().SetFifoTap(nullptr, nullptr);
+      vi_hook_ = {};
+      peeks_routed_ = false;
+      if (scan_only_) {
+        OpcodeDecoder::g_scan_only.store(false, std::memory_order_relaxed);
+        scan_only_ = false;
+      }
+      ReportLastErrorOnce();
+      shutdown_();
+      initialized_ = false;
+    }
+  }
+
+  void OnViField() {
+    pump_();
+    ReportLastErrorOnce();
+    if (!quit_requested_ && should_quit_()) {
+      quit_requested_ = true;
+      if (runtime_)
+        runtime_->RequestStop();
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    const double elapsed =
+        std::chrono::duration<double>(now - last_stats_time_).count();
+    if (elapsed >= 5.0) {
+      const std::uint64_t frames = frames_presented_();
+      const std::uint64_t delta = frames - last_gx_frames_;
+      const double gx_fps = static_cast<double>(delta) / elapsed;
+      const double dolphin_fps =
+          Core::System::GetInstance().GetPerfMetrics().GetFPS();
+      std::fprintf(stderr,
+                   "[gxcore] fps=%.1f (frames=%llu, +%llu in %.2fs) | "
+                   "dolphin_fps=%.1f\n",
+                   gx_fps, static_cast<unsigned long long>(frames),
+                   static_cast<unsigned long long>(delta), elapsed,
+                   dolphin_fps);
+      std::fflush(stderr);
+      last_stats_time_ = now;
+      last_gx_frames_ = frames;
+    }
+  }
+
+  void Unload() {
+    Detach();
+    init_ = nullptr;
+    write_fifo_ = nullptr;
+    pump_ = nullptr;
+    frames_presented_ = nullptr;
+    should_quit_ = nullptr;
+    last_error_ = nullptr;
+    shutdown_ = nullptr;
+    peek_color_ = nullptr;
+    peek_depth_ = nullptr;
+    peeks_routed_ = false;
+    if (library_) {
+#if defined(_WIN32)
+      FreeLibrary(library_);
+#else
+      dlclose(library_);
+#endif
+      library_ = nullptr;
+    }
+  }
+
+#if defined(_WIN32)
+  HMODULE library_ = nullptr;
+#else
+  void* library_ = nullptr;
+#endif
+  InitFn init_ = nullptr;
+  WriteFifoFn write_fifo_ = nullptr;
+  PumpFn pump_ = nullptr;
+  FramesPresentedFn frames_presented_ = nullptr;
+  ShouldQuitFn should_quit_ = nullptr;
+  LastErrorFn last_error_ = nullptr;
+  ShutdownFn shutdown_ = nullptr;
+  PeekFn peek_color_ = nullptr;
+  PeekFn peek_depth_ = nullptr;
+  bool peeks_routed_ = false;
+  bool scan_only_ = false;
+
+  moderngekko::Runtime* runtime_ = nullptr;
+  std::string window_title_;
+  bool vsync_ = false;
+  bool initialized_ = false;
+  bool init_failed_ = false;
+  bool error_reported_ = false;
+  bool quit_requested_ = false;
+  std::chrono::steady_clock::time_point last_stats_time_{};
+  std::uint64_t last_gx_frames_ = 0;
+  Common::EventHook state_hook_;
+  Common::EventHook vi_hook_;
+};
+
+u32 GxLiveEFBInterface::PeekColorInternal(u16 x, u16 y) {
+  u32 color = 0;
+  const bool ok = host_->PeekColor(x, y, &color);
+  if (inner_) {
+    DrainDolphinGpu();
+    const u32 reference = inner_->PeekColor(x, y);
+    if (log_ && compared_++ < 400000)
+      std::fprintf(log_, "C %u %u %08x %08x %d\n", x, y, reference, ok ? color : 0u, ok ? 1 : 0);
+    return reference;
+  }
+  if (!ok)
+    return 0;
+  if (bpmem.zcontrol.pixel_format == PixelFormat::RGBA6_Z24)
+    color = RGBA8ToRGBA6ToRGBA8(color);
+  else if (bpmem.zcontrol.pixel_format == PixelFormat::RGB565_Z16)
+    color = RGBA8ToRGB565ToRGBA8(color);
+  if (bpmem.zcontrol.pixel_format != PixelFormat::RGBA6_Z24)
+    color |= 0xFF000000;
+  return color;
+}
+
+u32 GxLiveEFBInterface::PeekDepthInternal(u16 x, u16 y) {
+  u32 z24 = 0;
+  const bool ok = host_->PeekDepth(x, y, &z24);
+  if (inner_) {
+    DrainDolphinGpu();
+    const u32 reference = inner_->PeekDepth(x, y);
+    if (probe_ && log_)
+      ProbeDepth();
+    if (log_ && compared_++ < 400000) {
+      // gx column: the value gxlive would return (Z16 compressed in RGB565_Z16 mode).
+      const u32 gx = !ok ? 0u
+                         : (bpmem.zcontrol.pixel_format == PixelFormat::RGB565_Z16
+                                ? CompressZ16(z24, bpmem.zcontrol.zformat)
+                                : z24);
+      std::fprintf(log_, "Z %u %u %08x %08x %d\n", x, y, reference, gx, ok ? 1 : 0);
+      std::fflush(log_);
+    }
+    return reference;
+  }
+  if (!ok)
+    return 0;
+  // RGB565_Z16 peeks return the 16 bit compressed value (as Dolphin does).
+  if (bpmem.zcontrol.pixel_format == PixelFormat::RGB565_Z16)
+    return CompressZ16(z24, bpmem.zcontrol.zformat);
+  return z24;
+}
+
+void GxLiveEFBInterface::ProbeDepth() {
+  static const u16 pts[][2] = {{0, 0},   {1, 0},     {0, 1},     {1, 1},     {2, 2},
+                                {8, 8},  {320, 228}, {639, 0},   {0, 455},   {639, 455},
+                                {638, 454}, {320, 0}, {0, 228},  {639, 228}, {320, 455}};
+  for (const auto& pt : pts) {
+    u32 z24 = 0;
+    const bool ok = host_->PeekDepth(pt[0], pt[1], &z24);
+    const u32 reference = inner_->PeekDepth(pt[0], pt[1]);
+    const u32 gx = !ok ? 0u
+                       : (bpmem.zcontrol.pixel_format == PixelFormat::RGB565_Z16
+                              ? CompressZ16(z24, bpmem.zcontrol.zformat)
+                              : z24);
+    std::fprintf(log_, "P %u %u %08x %08x %d\n", pt[0], pt[1], reference, gx, ok ? 1 : 0);
+  }
+}
+
+void GxLiveEFBInterface::PokeColor(u16 x, u16 y, u32 color) {
+  NotePoke("color", x, y, color);
+}
+
+void GxLiveEFBInterface::PokeDepth(u16 x, u16 y, u32 depth) {
+  NotePoke("depth", x, y, depth);
+}
+
+void GxLiveEFBInterface::NotePoke(const char* kind, u16 x, u16 y, u32 value) {
+  if (pokes_logged_ >= 8)
+    return;
+  ++pokes_logged_;
+  std::fprintf(stderr, "gxcore: EFB %s poke (%u,%u)=%08x ignored (not supported)\n", kind, x,
+               y, value);
+}
+
 void Usage() {
   std::cerr << "usage: " MODERNGEKKO_RUNNER_NAME
                " [--game <extracted-root>] [--module <path>]\n"
@@ -128,6 +582,7 @@ void Usage() {
                "       [--co-star | --single-player] [--auto-controllers]\n"
                "       [--mods <directory>] [--no-mods]\n"
                "       [--wayland] [-X11] [--headless] [--require-module] [--fifo-playback <log.dff>]\n"
+               "       [--gxcore <path>]\n"
                "       [--cache-affinity | --no-cache-affinity]\n"
                "       [--netplay-menu | --netplay-host | --netplay-join <host>] [--netplay-port <port>]\n"
                "       [--nickname <name>] [--buffer <auto|1-20>] [--controller <device>]...\n"
@@ -319,6 +774,7 @@ int RunMain(int argc, char** argv) {
   config.window_title = MODERNGEKKO_DEFAULT_WINDOW_TITLE;
 #endif
   fs::path module_path;
+  fs::path gxcore_path;
   bool use_default_mods = true;
   bool auto_controllers = false;
   bool require_module = false;
@@ -502,7 +958,8 @@ int RunMain(int argc, char** argv) {
       // Renderer reference: play a .dff in Dolphin and dump each frame.
       config.fifo_playback_path = StringToPath(value("--fifo-playback"));
       no_autosave_flag = true;
-    }
+    } else if (arg == "--gxcore")
+      gxcore_path = StringToPath(value("--gxcore"));
     else if (arg == "--headless")
       config.headless = true;
     else if (arg == "--allow-interpreter") {
@@ -767,6 +1224,17 @@ int RunMain(int argc, char** argv) {
       !no_autosave_flag && smg2_settings.native_backup_enabled;
   const int effective_native_backup_slots = smg2_settings.native_backup_slots;
 
+  if (gxcore_path.empty()) {
+    if (const char* env = std::getenv("SMG2_GXCORE"); env && *env)
+      gxcore_path = StringToPath(env);
+  }
+  std::optional<GxLiveHost> gxcore_host;
+  if (!gxcore_path.empty()) {
+    gxcore_host.emplace();
+    if (!gxcore_host->Load(gxcore_path))
+      return 1;
+  }
+
   // Initialize Recomp Achievements for Wii (safe no-op outside RecompLauncher).
   rl_ach_set_info("smg2-recomp", SMG2_VERSION);
   const int ach_connected = rl_ach_init("wii", ReadWiiRam, nullptr);
@@ -864,7 +1332,25 @@ int RunMain(int argc, char** argv) {
     }
   });
 
+  if (gxcore_host) {
+    gxcore_host->Attach(created.runtime.get(),
+                        created.runtime->GetWindowTitle() + " (gxcore)",
+                        !headless && effective_settings.vsync);
+  }
+
+#if defined(_WIN32)
+  // SMG2_PROF=<prefix>: sampling profiler (see smg2_prof.hpp).
+  smg2::prof::Sampler sampler;
+  sampler.Start([&gxcore_host]() -> std::uint64_t {
+    return gxcore_host ? gxcore_host->FramesPresented() : 0;
+  });
+#endif
   const moderngekko::RuntimeRunResult result = created.runtime->Run();
+#if defined(_WIN32)
+  sampler.Stop();
+#endif
+  if (gxcore_host)
+    gxcore_host->Detach();
   stop_features();
   smg2::features::DetachDolphinNoGuiWindowProc(headless);
   ach_poller.request_stop();
